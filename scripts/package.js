@@ -20,12 +20,12 @@ const extensionFiles = [
   ...collectFiles("ui"),
   ...collectFiles("icons"),
   ...collectFiles("vendor")
-];
+].sort();
 
 function collectFiles(relativeDirectory) {
   const directory = path.join(root, relativeDirectory);
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
-    const relativePath = path.join(relativeDirectory, entry.name);
+    const relativePath = path.posix.join(relativeDirectory, entry.name);
     return entry.isDirectory() ? collectFiles(relativePath) : [relativePath];
   });
 }
@@ -49,7 +49,7 @@ function collectInjectedFiles() {
 }
 
 function validateManifestFiles() {
-  const packagedPaths = new Set(extensionFiles.map(toArchivePath));
+  const packagedPaths = new Set(extensionFiles);
   const referencedFiles = [
     manifest.background?.service_worker,
     manifest.side_panel?.default_path,
@@ -66,10 +66,6 @@ function validateManifestFiles() {
   }
 }
 
-function toArchivePath(relativePath) {
-  return relativePath.split(path.sep).join("/");
-}
-
 validateManifestFiles();
 fs.rmSync(outputRoot, { recursive: true, force: true });
 fs.mkdirSync(packageDirectory, { recursive: true });
@@ -83,20 +79,20 @@ for (const relativePath of extensionFiles) {
   const destination = path.join(packageDirectory, relativePath);
   fs.mkdirSync(path.dirname(destination), { recursive: true });
   fs.copyFileSync(source, destination);
-  const archivePath = toArchivePath(relativePath);
   const bytes = new Uint8Array(fs.readFileSync(source));
-  archiveFiles[`${archiveRoot}/${archivePath}`] = bytes;
-  webStoreArchiveFiles[archivePath] = relativePath === "manifest.json"
+  archiveFiles[`${archiveRoot}/${relativePath}`] = bytes;
+  webStoreArchiveFiles[relativePath] = relativePath === "manifest.json"
     ? new TextEncoder().encode(`${JSON.stringify(webStoreManifest, null, 2)}\n`)
     : bytes;
 }
 
 const zipPath = path.join(outputRoot, `${packageName}.zip`);
 const webStoreZipPath = path.join(outputRoot, `${webStorePackageName}.zip`);
-// Deflate at a fixed level: fflate is deterministic for a given level, so the
-// archive stays reproducible while actually being smaller than its contents.
-fs.writeFileSync(zipPath, Buffer.from(zipSync(archiveFiles, { level: 9 })));
-fs.writeFileSync(webStoreZipPath, Buffer.from(zipSync(webStoreArchiveFiles, { level: 9 })));
+// ZIP stores local date fields. Using a fixed local date writes the same fields
+// in every time zone.
+const zipOptions = { level: 9, mtime: new Date(2000, 0, 1) };
+fs.writeFileSync(zipPath, Buffer.from(zipSync(archiveFiles, zipOptions)));
+fs.writeFileSync(webStoreZipPath, Buffer.from(zipSync(webStoreArchiveFiles, zipOptions)));
 fs.writeFileSync(
   path.join(outputRoot, "package-manifest.json"),
   `${JSON.stringify({
@@ -105,7 +101,7 @@ fs.writeFileSync(
     webStorePackageName,
     webStoreManifestKeyRemoved: true,
     version: manifest.version,
-    files: extensionFiles.map(toArchivePath)
+    files: extensionFiles
   }, null, 2)}\n`
 );
 console.log(`Packaged ${extensionFiles.length} extension files into:`);

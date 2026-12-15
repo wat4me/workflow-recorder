@@ -94,6 +94,98 @@ button:enabled:focus-visible {
   --button-hover-border: var(--success-text);
   --button-hover-text: var(--success-text);
 }
+.assert-pick-btn.is-active {
+  --button-bg: #d1fae5;
+  --button-text: #047857;
+  --button-border: #10b981;
+  --button-hover-bg: #a7f3d0;
+  --button-hover-border: #059669;
+  --button-hover-text: #065f46;
+}
+:root[data-theme="dark"] .assert-pick-btn.is-active {
+  --button-bg: #123b2f;
+  --button-text: #6ee7b7;
+  --button-border: #10b981;
+  --button-hover-bg: #184e3e;
+  --button-hover-border: #34d399;
+  --button-hover-text: #a7f3d0;
+}
+.shortcut-settings-group {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.shortcut-settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.shortcut-settings-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.shortcut-reset-btn {
+  border: none;
+  background: transparent;
+  color: var(--accent-color);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: var(--radius-xs);
+}
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.shortcut-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.shortcut-capture-input {
+  width: 128px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xs);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  text-align: center;
+  cursor: pointer;
+}
+.shortcut-capture-input:focus {
+  outline: 2px solid var(--accent-color);
+  outline-offset: 1px;
+  background: var(--bg-primary);
+}
+.shortcut-clear-btn {
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xs);
+  background: var(--bg-primary);
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+.shortcut-error {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--danger-color);
+}
 .btn-primary.start-state {
   --button-bg: #16a34a;
   --button-text: #ffffff;
@@ -228,19 +320,12 @@ button:enabled:focus-visible {
   width: auto;
 }
 
-.header-record-actions .compact-download-btn {
-  display: none;
-}
-
-.header-record-actions .manual-screenshot-btn.icon-only,
-.header-record-actions .compact-download-btn.icon-only {
+.header-record-actions .manual-screenshot-btn.icon-only {
   width: var(--control-h);
   padding: 0;
 }
 
-.header-record-actions .compact-download-btn[hidden],
-.manual-screenshot-btn.icon-only .btn-label,
-.compact-download-btn.icon-only .btn-label {
+.manual-screenshot-btn.icon-only .btn-label {
   display: none;
 }
 
@@ -274,6 +359,23 @@ button:enabled:focus-visible {
   border-radius: var(--radius-md);
   background: var(--bg-primary);
   box-shadow: var(--shadow-lg);
+}
+
+.more-action-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-color);
+}
+
+.settings-appearance-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 8px 0 4px;
+}
+
+.settings-appearance-row .recording-name-field {
+  margin-top: 0;
 }
 
 .more-action {
@@ -331,14 +433,6 @@ button:enabled:focus-visible {
     min-height: 36px;
     padding-inline: 8px;
     font-size: 11px;
-  }
-
-  .header-record-actions .compact-download-btn {
-    display: inline-flex;
-  }
-
-  .header-record-actions .more-actions-wrap {
-    display: none;
   }
 }
 

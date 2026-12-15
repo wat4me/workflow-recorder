@@ -37,8 +37,16 @@
 }
 
 
+.preview-workspace {
+  --intent-pane-width: clamp(280px, 26%, 320px);
+}
+
 .preview-workspace:has(> .preview-intent-pane:not([hidden])) {
-  grid-template-columns: minmax(0, 1fr) clamp(340px, 40%, 540px);
+  grid-template-columns: minmax(0, 1fr) var(--intent-pane-width);
+}
+
+.preview-workspace:has(.preview-intent-editor) {
+  --intent-pane-width: clamp(340px, 38%, 460px);
 }
 
 .preview-intent-pane {

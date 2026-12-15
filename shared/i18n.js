@@ -117,19 +117,27 @@
     await chrome.storage.local.set({ [LANGUAGE_KEY]: nextLanguage });
     await loadMessages(nextLanguage);
     applyI18n();
+    if (isExtensionPage) {
+      window.dispatchEvent(new CustomEvent("recorderLanguageChanged", { detail: { language } }));
+    }
   }
 
   function bindLanguageToggle(button) {
     if (!button) return;
-    const targetLanguage = language === "zh_CN" ? "en" : "zh_CN";
-    button.textContent = targetLanguage === "en" ? "EN" : "中";
-    const title = targetLanguage === "en"
-      ? t("switchToEnglish", [], "切换到英文")
-      : t("switchToChinese", [], "Switch to Chinese");
-    button.title = title;
-    button.setAttribute("aria-label", title);
+    const syncButton = () => {
+      const targetLanguage = language === "zh_CN" ? "en" : "zh_CN";
+      button.textContent = targetLanguage === "en" ? "EN" : "中";
+      const title = targetLanguage === "en"
+        ? t("switchToEnglish", [], "切换到英文")
+        : t("switchToChinese", [], "Switch to Chinese");
+      button.title = title;
+      button.setAttribute("aria-label", title);
+    };
+    syncButton();
+    window.addEventListener("recorderLanguageChanged", syncButton);
     button.addEventListener("click", async () => {
       button.disabled = true;
+      const targetLanguage = language === "zh_CN" ? "en" : "zh_CN";
       await chrome.storage.local.set({ [LANGUAGE_KEY]: targetLanguage });
       location.reload();
     });

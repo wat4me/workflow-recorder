@@ -35,11 +35,13 @@ export const INJECTION_BATCHES = [
   ["content/analyzer.js"],
   [
     "shared/protocol.js",
+    "shared/shortcuts.js",
     "content/click-effects.js",
     "content/stability.js",
     "content/page-fit.js",
     "content/screencast-frame-primer.js",
     "content/targeting.js",
+    "content/assert-picker.js",
     "content/drag-recorder.js",
     "content/input-recorder.js",
     "content/main.js"

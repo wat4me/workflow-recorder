@@ -31,8 +31,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
 const themeReady = readTheme().then(applyTheme, () => applyTheme("light"));
 
 export function bindThemeToggle(button) {
-  themeButton = button;
+  themeButton = button || null;
   applyTheme(document.documentElement.dataset.theme);
+  if (!button) return;
   let pending = false;
   button.addEventListener("click", async () => {
     if (pending) return;

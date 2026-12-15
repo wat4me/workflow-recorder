@@ -1,5 +1,7 @@
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 
@@ -15,11 +17,41 @@ test("package script includes runtime directories and excludes development files
   assert.match(source, /validateManifestFiles\(\)/);
   assert.match(source, /fs\.rmSync\(outputRoot/);
   assert.match(source, /const archiveRoot = "workflow-recorder"/);
-  assert.match(source, /const archivePath = toArchivePath\(relativePath\)/);
-  assert.match(source, /archiveFiles\[`\$\{archiveRoot\}\/\$\{archivePath\}`\]/);
+  assert.match(source, /path\.posix\.join\(relativeDirectory, entry\.name\)/);
+  assert.match(source, /archiveFiles\[`\$\{archiveRoot\}\/\$\{relativePath\}`\]/);
   // Programmatically injected content scripts are invisible to the manifest, so
   // the packager validates them separately.
   assert.match(source, /collectInjectedFiles\(\)/);
+});
+
+test("both release ZIPs are reproducible across time zones", t => {
+  const tempParent = fs.realpathSync(os.tmpdir());
+  const tempRoot = fs.mkdtempSync(path.join(tempParent, "workflow-recorder-package-"));
+  t.after(() => {
+    const resolved = fs.realpathSync(tempRoot);
+    assert.equal(resolved, tempRoot);
+    assert.equal(path.dirname(resolved), tempParent);
+    fs.rmSync(resolved, { recursive: true, force: true });
+  });
+
+  for (const file of ["manifest.json", "LICENSE", "_locales", "background", "content", "shared", "ui", "icons", "vendor", "scripts/package.js"]) {
+    fs.cpSync(path.join(root, file), path.join(tempRoot, file), { recursive: true });
+  }
+  const nodePath = [path.join(root, "node_modules"), process.env.NODE_PATH].filter(Boolean).join(path.delimiter);
+  const files = new Map();
+  for (const timeZone of ["Etc/UTC", "Asia/Shanghai"]) {
+    execFileSync(process.execPath, ["scripts/package.js"], {
+      cwd: tempRoot,
+      env: { ...process.env, TZ: timeZone, NODE_PATH: nodePath }
+    });
+    const dist = path.join(tempRoot, "dist");
+    const { packageName, webStorePackageName } = JSON.parse(fs.readFileSync(path.join(dist, "package-manifest.json"), "utf8"));
+    for (const name of [packageName, webStorePackageName]) {
+      const bytes = fs.readFileSync(path.join(dist, `${name}.zip`));
+      if (files.has(name)) assert.ok(files.get(name).equals(bytes), `${name}.zip differs by time zone`);
+      else files.set(name, bytes);
+    }
+  }
 });
 
 test("every programmatically injected content script exists", () => {

@@ -268,6 +268,75 @@ test("a cached frame preceding the latest page change requests a fresh frame", a
   await manager.flush();
 });
 
+test("overlapping actions use the paint between them and report a missing result frame", async () => {
+  const now = Date.now() - 100;
+  const frames = [];
+  const paint = (offset, label) => frames.push({ at: now + offset, data: Buffer.from(label).toString("base64") });
+  const { manager, storage, blobs } = await createManager({
+    steps: ["first", "second", "third"].map(id => ({ id, screenshotStatus: "pending" })),
+    screencast: {
+      getLatestFrame: () => frames.at(-1),
+      getFrameBefore: (_tabId, at) => frames.findLast(frame => frame.at < at),
+      getFrame: () => assert.fail("the cached frames describe the actions")
+    }
+  });
+  let waiting = false;
+  chrome.tabs.sendMessage = () => { waiting = true; return new Promise(() => {}); };
+
+  paint(0, "before first");
+  paint(20, "after first");
+  const first = manager.observeAction(TAB.id, now + 10);
+  assert.equal(Buffer.from(first.beforeFrameData.data, "base64").toString(), "before first");
+  manager.schedule("first", TAB, "click", 0, first.captureWindow);
+  assert.equal(waiting, true);
+
+  paint(55, "after third");
+  const second = manager.observeAction(TAB.id, now + 30);
+  const third = manager.observeAction(TAB.id, now + 50);
+  assert.equal(Buffer.from(second.beforeFrameData.data, "base64").toString(), "after first");
+  manager.schedule("second", TAB, "click", 0, second.captureWindow);
+  manager.schedule("third", TAB, "click", 0, third.captureWindow);
+  await manager.flush();
+
+  assert.equal(await blobs.get(readStep(storage, "first").screenshotKey).text(), "after first");
+  assert.equal(readStep(storage, "second").screenshotErrorReason, "nextAction");
+  assert.equal(readStep(storage, "second").screenshotKey, undefined);
+  assert.equal(await blobs.get(readStep(storage, "third").screenshotKey).text(), "after third");
+});
+
+test("an action arriving during a slow media write invalidates a later frame before binding", async () => {
+  const now = Date.now() - 100;
+  const frames = [[20, "first result"], [40, "second result"]].map(([offset, value]) => ({
+    at: now + offset, data: Buffer.from(value).toString("base64")
+  }));
+  const writes = new Map();
+  let finishWrite;
+  const { manager, storage, deleted } = await createManager({
+    steps: [{ id: "first", screenshotStatus: "pending" }],
+    screencast: {
+      getLatestFrame: () => frames.at(-1),
+      getFrameBefore: (_tabId, at) => frames.findLast(frame => frame.at < at)
+    },
+    mediaStore: {
+      async putBlob(key, blob) {
+        writes.set(key, await blob.text());
+        if (writes.size === 1) await new Promise(resolve => { finishWrite = resolve; });
+      }
+    }
+  });
+  const first = manager.observeAction(TAB.id, now + 10);
+  manager.schedule("first", TAB, "click", 0, first.captureWindow);
+  await waitFor(() => finishWrite, "the initial media write to block");
+  manager.observeAction(TAB.id, now + 30);
+  finishWrite();
+  await waitFor(() => readStep(storage, "first").screenshotKey, "the replacement frame to publish");
+  await manager.flush();
+
+  assert.deepEqual([...writes.values()], ["second result", "first result"]);
+  assert.equal(writes.get(readStep(storage, "first").screenshotKey), "first result");
+  assert.deepEqual(deleted, [[...writes.keys()][0]]);
+});
+
 test("manual capture interrupts only its own tab's stability wait and stop cancels all remaining waits", async () => {
   const waiting = new Map();
   const cancelled = [];

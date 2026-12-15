@@ -27,8 +27,6 @@
                   <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"></path>
                 </svg>
               </button>
-              <button class="icon-btn" id="theme-toggle-btn" type="button" title="切换到深色模式" aria-label="切换到深色模式"></button>
-              <button class="icon-btn language-btn" id="language-btn" type="button" title="切换到英文" aria-label="切换到英文">EN</button>
               <button class="icon-btn workspace-btn" id="open-console-btn" title="在新标签页打开用例工作台" aria-label="在新标签页打开用例工作台" data-i18n-title="openConsole" data-i18n-aria-label="openConsole">
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M15 3h6v6"></path>
@@ -49,6 +47,15 @@
               </span>
               <span class="btn-label recorder-icon-label" id="record-btn-label" data-i18n="startRecording">开始录制</span>
             </button>
+            <button id="assert-pick-btn" class="btn btn-secondary assert-pick-btn" type="button" hidden disabled aria-pressed="false" title="点选页面元素采集断言证据（按住 Shift 可连续采集，Esc 退出）" aria-label="点选断言" data-i18n-title="assertPickTitle" data-i18n-aria-label="assertPick">
+              <span class="btn-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 11l3 3L22 4"></path>
+                  <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+                </svg>
+              </span>
+              <span class="btn-label recorder-icon-label" data-i18n="assertPick">点选断言</span>
+            </button>
             <button id="manual-screenshot-btn" class="btn btn-secondary manual-screenshot-btn" type="button" hidden disabled title="更新当前页面最后一个操作的操作后截图，不改变操作前截图" aria-label="更新操作后截图" data-i18n-title="manualScreenshotTitle" data-i18n-aria-label="manualScreenshot">
               <span class="btn-icon">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -57,14 +64,6 @@
                 </svg>
               </span>
               <span class="btn-label recorder-icon-label" data-i18n="manualScreenshot">更新操作后截图</span>
-            </button>
-            <button id="download-doc-compact-btn" class="btn btn-secondary download-doc-btn compact-download-btn" type="button" hidden disabled title="下载录制结果" aria-label="下载录制结果" data-i18n-title="exportResult" data-i18n-aria-label="exportResult">
-              <span class="btn-icon">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M12 3v12"></path><polyline points="7 10 12 15 17 10"></polyline><path d="M5 21h14"></path>
-                </svg>
-              </span>
-              <span class="btn-label recorder-icon-label" data-i18n="exportResult">下载录制结果</span>
             </button>
             <div class="more-actions-wrap">
               <button id="more-actions-btn" class="icon-btn more-actions-btn" type="button" hidden aria-haspopup="menu" aria-expanded="false" aria-controls="more-actions-menu" title="更多操作" aria-label="更多操作" data-i18n-title="moreActions" data-i18n-aria-label="moreActions">
@@ -78,6 +77,19 @@
                     <path d="M12 3v12"></path><polyline points="7 10 12 15 17 10"></polyline><path d="M5 21h14"></path>
                   </svg>
                   <span data-i18n="exportResult">下载录制结果</span>
+                </button>
+                <button id="clean-redundant-steps-btn" class="more-action" type="button" role="menuitem" disabled>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 6h18"></path><path d="M8 6V4h8v2"></path><path d="M19 6l-1 14H6L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path>
+                  </svg>
+                  <span data-i18n="cleanRedundantSteps">清理冗余步骤</span>
+                </button>
+                <div class="more-action-divider" role="separator"></div>
+                <button id="clear-steps-btn" class="more-action danger" type="button" role="menuitem" disabled title="清空步骤" aria-label="清空步骤" data-i18n-title="clearSteps" data-i18n-aria-label="clearSteps">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M3 6h18"></path><path d="M8 6V4h8v2"></path><path d="M19 6l-1 14H6L5 6"></path>
+                  </svg>
+                  <span data-i18n="clearSteps">清空步骤</span>
                 </button>
               </div>
             </div>
@@ -96,7 +108,7 @@
             <span class="btn-label" data-i18n="saveCaseAction">保存用例</span>
           </button>
           <div class="copy-task-control tooltip">
-            <button id="copy-task-btn" class="btn btn-accent" disabled aria-describedby="copy-task-tooltip" aria-label="复制给AI" data-i18n-aria-label="copyForAI">
+            <button id="copy-task-btn" class="btn btn-accent copy-task-main" disabled aria-describedby="copy-task-tooltip" aria-label="复制给AI" data-i18n-aria-label="copyForAI">
               <span class="btn-icon">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                   <rect x="9" y="9" width="11" height="11" rx="2"></rect>
@@ -105,6 +117,29 @@
               </span>
               <span data-i18n="copyForAI">复制给AI</span>
             </button>
+            <button id="copy-task-menu-btn" class="btn btn-accent copy-task-menu-btn" type="button" disabled aria-haspopup="menu" aria-expanded="false" aria-controls="copy-task-menu" title="切换复制模板" aria-label="切换复制模板" data-i18n-title="copyTemplateChoose" data-i18n-aria-label="copyTemplateChoose">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="6 9 12 15 18 9"></polyline>
+              </svg>
+            </button>
+            <div id="copy-task-menu" class="copy-task-menu" role="menu" hidden>
+              <button type="button" class="copy-task-option" role="menuitemradio" aria-checked="true" data-template="agent">
+                <span class="copy-task-option-title" data-i18n="copyTemplateAgent">浏览器 Agent 执行</span>
+                <small data-i18n="copyTemplateAgentDesc">带执行约束，适合直接交给浏览器 AI 复现</small>
+              </button>
+              <button type="button" class="copy-task-option" role="menuitemradio" aria-checked="false" data-template="automation">
+                <span class="copy-task-option-title" data-i18n="copyTemplateAutomation">生成自动化测试脚本</span>
+                <small data-i18n="copyTemplateAutomationDesc">转化为 Playwright 等脚本，优先使用 AX 与 data-*</small>
+              </button>
+              <button type="button" class="copy-task-option" role="menuitemradio" aria-checked="false" data-template="bugReport">
+                <span class="copy-task-option-title" data-i18n="copyTemplateBugReport">Bug 复现与排查报告</span>
+                <small data-i18n="copyTemplateBugReportDesc">突出路径、弹窗与断言证据，便于定位问题</small>
+              </button>
+              <button type="button" class="copy-task-option" role="menuitemradio" aria-checked="false" data-template="sop">
+                <span class="copy-task-option-title" data-i18n="copyTemplateSop">可读操作手册（SOP）</span>
+                <small data-i18n="copyTemplateSopDesc">面向人阅读的清晰图文步骤文档</small>
+              </button>
+            </div>
             <span class="tooltip-content" id="copy-task-tooltip" role="tooltip" data-i18n="copyTaskHint">点击“复制给AI”会将当前用例的页面、操作步骤和控件上下文整理为 Markdown 并复制到剪贴板。可粘贴到你使用的 AI 工具中，帮助分析流程或生成自动化脚本。不会复制录制截图；如需截图，请下载录制结果。</span>
           </div>
         </div>
@@ -144,9 +179,6 @@
               <span class="intent-btn-label" data-i18n="intentAnnotationTitle">标注意图</span>
               <span class="intent-btn-range" hidden></span>
             </button>
-            <button class="step-clear-btn" id="clear-steps-btn" type="button" disabled title="清空步骤" aria-label="清空步骤" data-i18n-title="clearSteps" data-i18n-aria-label="clearSteps">
-              <span data-i18n="clearSteps">清空步骤</span>
-            </button>
           </div>
         </div>
       </section>
@@ -170,6 +202,10 @@
               <span class="intent-summary-meta" id="intent-summary-meta"></span>
               <span class="intent-summary-action" data-i18n="intentManage">查看标注</span>
             </button>
+          </section>
+          <section id="insert-point-banner" class="insert-point-banner" hidden aria-live="polite">
+            <span class="insert-point-text" id="insert-point-text"></span>
+            <button type="button" class="insert-point-clear-btn" id="clear-insert-point-btn" data-i18n="resetInsertPoint">恢复末尾录制</button>
           </section>
           <div class="steps-container" id="steps-container">
             <div class="empty-state" id="empty-state">

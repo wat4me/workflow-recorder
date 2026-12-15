@@ -140,15 +140,36 @@
 
     const toast = document.createElement("div");
     toast.className = `recorder-toast${danger ? " danger" : ""}`;
-    toast.textContent = String(message);
+    const text = document.createElement("span");
+    text.className = "recorder-toast-message";
+    text.textContent = String(message);
+    const closeBtn = document.createElement("button");
+    closeBtn.type = "button";
+    closeBtn.className = "recorder-toast-close";
+    const closeLabel = t("close", [], "关闭");
+    closeBtn.title = closeLabel;
+    closeBtn.setAttribute("aria-label", closeLabel);
+    closeBtn.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>`;
+    toast.append(text, closeBtn);
     stack.appendChild(toast);
 
+    let removed = false;
     const remove = () => {
+      if (removed) return;
+      removed = true;
+      clearTimeout(timer);
       toast.remove();
       if (!stack.childElementCount) stack.remove();
     };
-    toast.addEventListener("click", remove);
-    setTimeout(remove, Math.max(1200, timeoutMs));
+    const timer = setTimeout(remove, Math.max(1200, timeoutMs));
+    closeBtn.addEventListener("click", event => {
+      event.stopPropagation();
+      remove();
+    });
+    toast.addEventListener("click", () => {
+      if (window.getSelection?.()?.toString()) return;
+      remove();
+    });
     return remove;
   }
 
@@ -160,6 +181,7 @@
     title = t("confirmAction", [], "确认操作"),
     message = t("confirmContinue", [], "确定继续吗？"),
     confirmText = t("confirm", [], "确认"),
+    choices = [],
     danger = false
   } = {}) {
     return new Promise(resolve => {
@@ -177,6 +199,7 @@
             <h3 id="confirm-title"></h3>
             <p id="confirm-message"></p>
           </div>
+          ${choices.length ? `<form class="confirm-choice-form"><fieldset class="confirm-radio-group" aria-labelledby="confirm-title"></fieldset></form>` : ""}
           <div class="confirm-actions">
             <button type="button" class="confirm-cancel">${escapeHtml(t("cancel", [], "取消"))}</button>
             <button type="button" class="confirm-submit ${danger ? "danger" : ""}"></button>
@@ -188,6 +211,22 @@
       overlay.querySelector(".confirm-submit").textContent = confirmText;
       const cancelButton = overlay.querySelector(".confirm-cancel");
       const submitButton = overlay.querySelector(".confirm-submit");
+      const radioGroup = overlay.querySelector(".confirm-radio-group");
+      const selectedChoice = () => radioGroup?.querySelector("input:checked")?.value;
+      if (radioGroup) {
+        for (const { value, label } of choices) {
+          const option = document.createElement("label");
+          option.className = "confirm-radio-option";
+          const radio = document.createElement("input");
+          radio.type = "radio";
+          radio.name = "confirm-choice";
+          radio.value = value;
+          option.append(radio, label);
+          radioGroup.append(option);
+        }
+        submitButton.disabled = true;
+        radioGroup.addEventListener("change", () => { submitButton.disabled = !selectedChoice(); });
+      }
 
       // Escape cancels. Enter is left to the focused button: the default focus
       // is Cancel, so a global Enter handler used to confirm the very deletion
@@ -199,7 +238,7 @@
       const close = openModal(overlay, { onDismiss: () => finish(false) });
 
       cancelButton.addEventListener("click", () => finish(false));
-      submitButton.addEventListener("click", () => finish(true));
+      submitButton.addEventListener("click", () => finish(radioGroup ? selectedChoice() : true));
       cancelButton.focus();
     });
   }

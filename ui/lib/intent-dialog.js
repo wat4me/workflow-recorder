@@ -320,9 +320,7 @@
   }
 
   /**
-   * The range a selection annotates: first to last selected step, 1-based.
-   * A test step is contiguous, so unselected steps in between are included and
-   * reported as `gaps`.
+   * First to last selected step, 1-based, with gaps reported separately.
    */
   function selectionRange(indices) {
     if (!indices?.length) return null;
@@ -336,6 +334,13 @@
     return range.start === range.end
       ? tSub("intentAnnotateStep", [String(range.start)], `标注第 ${range.start} 步`)
       : tSub("intentAnnotateRange", [String(range.start), String(range.end)], `标注第 ${range.start}–${range.end} 步`);
+  }
+
+  function selectedAnnotationRange(indices) {
+    const range = selectionRange(indices);
+    if (!range?.gaps) return range;
+    globalThis.RecorderDialogs.notify(t("intentGapManualHint", "一条标注需要连续的步骤。请手动勾选中间步骤，或选择一段连续的范围。"));
+    return null;
   }
 
   /**
@@ -729,5 +734,7 @@
     });
   }
 
-  globalThis.RecorderIntentDialog = { open, overlappingSteps, selectionRange, annotateRangeLabel, confirmReplace, stepLabel, stepMarker, stepEndMarker, stepRanges, firstUnannotatedRange, nextUnannotatedStart, placeNewStep, validateIntent };
+  globalThis.RecorderIntentDialog = { open, overlappingSteps, selectionRange, selectedAnnotationRange, annotateRangeLabel,
+    confirmReplace, stepLabel, stepMarker,
+    stepEndMarker, stepRanges, firstUnannotatedRange, nextUnannotatedStart, placeNewStep, validateIntent };
 })();

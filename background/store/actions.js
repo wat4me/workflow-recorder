@@ -10,10 +10,11 @@
  * so binding a screenshot writes one action and appending writes one action
  * plus a list of ids. Readers still get a plain ordered array.
  */
-import { INTENT_KEY, intentAfterRemoval } from "./intent.js";
+import { INTENT_KEY, intentAfterInsertion, intentAfterRemoval, intentAfterReorder } from "./intent.js";
 
 const ORDER_KEY = "actionOrder";
 const ACTION_PREFIX = "action:";
+export const INSERT_BEFORE_KEY = "insertBeforeActionId";
 
 function storageKey(id) {
   return `${ACTION_PREFIX}${id}`;
@@ -43,14 +44,84 @@ export async function readAction(id) {
 }
 
 export async function appendAction(action, extraWrites = {}, { beforeActionId } = {}) {
-  const order = (await readOrder()).filter(id => id !== action.id);
+  const existing = await readOrder();
+  const order = existing.filter(id => id !== action.id);
   const beforeIndex = beforeActionId ? order.indexOf(beforeActionId) : -1;
-  order.splice(beforeIndex < 0 ? order.length : beforeIndex, 0, action.id);
+  const insertIndex = beforeIndex < 0 ? order.length : beforeIndex;
+  const annotation = beforeIndex >= 0 && existing.length === order.length
+    ? await intentAfterInsertion(insertIndex, order.length)
+    : {};
+  order.splice(insertIndex, 0, action.id);
   await chrome.storage.local.set({
     ...extraWrites,
+    ...annotation,
     [storageKey(action.id)]: action,
     [ORDER_KEY]: order
   });
+}
+
+export async function moveAction(actionId, direction, extraWrites = {}) {
+  const order = await readOrder();
+  const index = order.indexOf(actionId);
+  if (index === -1) return { moved: false, reason: "not-found" };
+  const targetIndex = direction === "up" ? index - 1 : direction === "down" ? index + 1 : -1;
+  if (targetIndex < 0 || targetIndex >= order.length) return { moved: false, reason: "out-of-bounds" };
+
+  return commitMove(order, index, targetIndex, extraWrites);
+}
+
+export async function reorderAction(actionId, target, extraWrites = {}) {
+  const order = await readOrder();
+  const fromIndex = order.indexOf(actionId);
+  if (fromIndex === -1) return { moved: false, reason: "not-found" };
+
+  let targetIndex = -1;
+  if (typeof target === "number") {
+    if (!Number.isInteger(target) || target < 0 || target >= order.length) {
+      return { moved: false, reason: "out-of-bounds" };
+    }
+    targetIndex = target;
+  } else if (target && typeof target === "object") {
+    if (Number.isInteger(target.toIndex)) {
+      if (target.toIndex < 0 || target.toIndex >= order.length) {
+        return { moved: false, reason: "out-of-bounds" };
+      }
+      targetIndex = target.toIndex;
+    } else if (typeof target.targetActionId === "string"
+      && (target.position === "before" || target.position === "after")) {
+      if (target.targetActionId === actionId) {
+        return { moved: false, reason: "unchanged", fromIndex, toIndex: fromIndex };
+      }
+      const anchorIndex = order.indexOf(target.targetActionId);
+      if (anchorIndex === -1) return { moved: false, reason: "target-not-found" };
+      const anchorAfterRemoval = anchorIndex > fromIndex ? anchorIndex - 1 : anchorIndex;
+      targetIndex = target.position === "after" ? anchorAfterRemoval + 1 : anchorAfterRemoval;
+    } else {
+      return { moved: false, reason: "invalid-target" };
+    }
+  } else {
+    return { moved: false, reason: "invalid-target" };
+  }
+
+  if (targetIndex === fromIndex) {
+    return { moved: false, reason: "unchanged", fromIndex, toIndex: fromIndex };
+  }
+
+  return commitMove(order, fromIndex, targetIndex, extraWrites);
+}
+
+async function commitMove(order, fromIndex, targetIndex, extraWrites) {
+  const nextOrder = [...order];
+  nextOrder.splice(fromIndex, 1);
+  nextOrder.splice(targetIndex, 0, order[fromIndex]);
+  const annotation = await intentAfterReorder(order, nextOrder);
+  if (!annotation) return { moved: false, reason: "intent-conflict" };
+  await chrome.storage.local.set({
+    ...extraWrites,
+    ...annotation,
+    [ORDER_KEY]: nextOrder
+  });
+  return { moved: true, fromIndex, toIndex: targetIndex };
 }
 
 /**
@@ -91,7 +162,9 @@ export async function replaceActionId(previousId, nextAction, extraWrites = {}) 
 
   const nextOrder = [...order];
   nextOrder[index] = nextAction.id;
+  const stored = await chrome.storage.local.get(INSERT_BEFORE_KEY);
   await chrome.storage.local.set({
+    ...(stored[INSERT_BEFORE_KEY] === previousId ? { [INSERT_BEFORE_KEY]: nextAction.id } : {}),
     ...extraWrites,
     [storageKey(nextAction.id)]: nextAction,
     [ORDER_KEY]: nextOrder
@@ -106,7 +179,11 @@ export async function replaceActions(actions, extraWrites = {}) {
   const nextOrder = actions.map(action => action.id).filter(Boolean);
   const retained = new Set(nextOrder);
 
-  const writes = { ...extraWrites, [ORDER_KEY]: nextOrder };
+  const writes = {
+    ...(Object.hasOwn(extraWrites, INSERT_BEFORE_KEY) ? {} : { [INSERT_BEFORE_KEY]: null }),
+    ...extraWrites,
+    [ORDER_KEY]: nextOrder
+  };
   for (const action of actions) {
     if (action.id) writes[storageKey(action.id)] = action;
   }
@@ -148,10 +225,12 @@ async function removeFromOrder(order, ids, extraWrites) {
   if (removedIds.length === 0) return [];
   const keys = removedIds.map(storageKey);
   const [stored, annotation] = await Promise.all([
-    chrome.storage.local.get(keys),
+    chrome.storage.local.get([...keys, INSERT_BEFORE_KEY]),
     intentAfterRemoval(positions, order.length)
   ]);
-  await chrome.storage.local.set({ ...extraWrites, ...annotation, [ORDER_KEY]: remaining });
+  const clearInsert = stored[INSERT_BEFORE_KEY] && ids.has(stored[INSERT_BEFORE_KEY])
+    ? { [INSERT_BEFORE_KEY]: null } : {};
+  await chrome.storage.local.set({ ...extraWrites, ...annotation, ...clearInsert, [ORDER_KEY]: remaining });
   await chrome.storage.local.remove(keys);
   return keys.map(key => stored[key]).filter(Boolean);
 }

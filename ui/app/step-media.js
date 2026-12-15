@@ -15,7 +15,12 @@ export function attachStepMedia(ctx) {
       ? `步骤 ${index + 1} · ${operation} · 操作前`
       : `步骤 ${index + 1} · ${operation} · 操作后`;
   }
-  function scrollToLatestIfAppended() {
+  function scrollToLatestIfAppended(media) {
+    // Only follow newly appended screenshots while actively recording; never
+    // pull the user back to the bottom when scrolling up in read-only previews
+    // or paused step lists as offscreen thumbnails reload.
+    if (readOnly || !ctx.isRecording?.()) return;
+    if (!media?.closest?.(".step-card.is-last-step")) return;
     const distanceFromBottom = stepsContainer.scrollHeight - stepsContainer.scrollTop - stepsContainer.clientHeight;
     if (distanceFromBottom <= 120) ctx.scrollToLatest();
   }
@@ -107,7 +112,7 @@ export function attachStepMedia(ctx) {
       } catch (error) { console.error("[StepView] Failed to open screenshot:", error); }
     });
     pendingLoads.set(media, () => {
-      loadScreenshot(media, key).then(scrollToLatestIfAppended, error => {
+      loadScreenshot(media, key).then(() => scrollToLatestIfAppended(media), error => {
         console.error("[StepView] Failed to show step screenshot:", error);
       });
     });

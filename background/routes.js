@@ -82,6 +82,33 @@ export function createApplicationRoutes({
       messages: await loadLocaleMessages(request.language)
     }),
     [MESSAGE.manualScreenshot]: request => guarded(request, () => screenshots.handleManual(request.tabId)),
+    [MESSAGE.assertPickerStateChanged]: async (request, sender) => {
+      const tabId = sender.tab?.id;
+      if (request.active !== false || !Number.isInteger(tabId)) return { success: false };
+      // A local commit or Escape ends picking in every frame of this tab.
+      // Other frames must discard their pending selection without committing it.
+      await chrome.tabs.sendMessage(tabId, {
+        action: MESSAGE.setAssertPicker, active: false, discard: true
+      }).catch(() => null);
+      return { success: true };
+    },
+    [MESSAGE.toggleAssertPicker]: request => guarded(request, async () => {
+      const tabId = Number.isInteger(request.tabId) ? request.tabId : null;
+      const { isRecording, recordingTabIds = [] } = await chrome.storage.local.get(["isRecording", "recordingTabIds"]);
+      if (!isRecording) return { success: false, error: "当前未在录制" };
+      if (!tabId || !recordingTabIds.includes(tabId)) {
+        return { success: false, error: "当前网页未在录制范围内" };
+      }
+      const active = !!request.active;
+      const frames = await chrome.webNavigation?.getAllFrames?.({ tabId }).catch(() => null);
+      const targets = Array.isArray(frames) && frames.length
+        ? frames.map(frame => (frame.documentId ? { documentId: frame.documentId } : { frameId: frame.frameId }))
+        : [{ frameId: 0 }];
+      await Promise.allSettled(targets.map(target =>
+        chrome.tabs.sendMessage(tabId, { action: MESSAGE.setAssertPicker, active }, target)
+      ));
+      return { success: true, active };
+    }),
     [MESSAGE.getScreenshotState]: () => screenshots.getState(),
     [MESSAGE.toggleRecording]: (request, sender) => queueRecordingTransition(async () => {
       if (request.start && Number.isInteger(request.rootTabId) && drafts) await drafts.activate(request.rootTabId);
@@ -121,24 +148,36 @@ export function createApplicationRoutes({
       () => queueAction(() => actionLog.renameClickTarget(request.actionId, request.name))),
     [MESSAGE.editInputValue]: request => guarded(request,
       () => queueAction(() => actionLog.editInputValue(request.actionId, request.value))),
+    [MESSAGE.editAssertNote]: request => guarded(request,
+      () => queueAction(() => actionLog.editAssertNote(request.actionId, request.note, request.checks))),
+    [MESSAGE.setInsertPoint]: request => guarded(request,
+      () => queueAction(() => actionLog.setInsertPoint(request.beforeActionId ?? null))),
+    [MESSAGE.moveStep]: request => guarded(request,
+      () => queueAction(() => actionLog.moveStep(request.actionId, request.direction))),
+    [MESSAGE.reorderStep]: request => guarded(request, () => queueAction(() => actionLog.reorderStep(
+      request.actionId,
+      Number.isInteger(request.toIndex)
+        ? request.toIndex
+        : { targetActionId: request.targetActionId, position: request.position }
+    ))),
     [MESSAGE.deleteStep]: request => guarded(request, () => queueAction(() => actionLog.deleteStep(request.index))),
     [MESSAGE.deleteSteps]: request => guarded(request, () => queueAction(() => actionLog.deleteSteps(request.actionIds))),
     [MESSAGE.cleanupScreenshots]: request => mediaCleanup.cleanupOrphans({ force: !!request.force }),
     [MESSAGE.logAction]: (request, sender) => {
-      const beforeFrameData = screenshots?.snapshotFrameData?.(sender.tab?.id);
+      const capture = screenshots?.observeAction(sender.tab?.id, request.payload?.timestamp, request.captureTiming);
       const captured = accessibility?.captureAction(request.payload, sender);
       return queueAction(async () => {
-        await actionLog.log(captured ? await captured : request.payload, sender.tab, { beforeFrameData,
+        await actionLog.log(captured ? await captured : request.payload, sender.tab, { ...capture,
           frameId: sender.frameId, documentId: sender.documentId });
         notifyStepsUpdated();
         return { success: true };
       });
     },
     [MESSAGE.logClickAction]: (request, sender) => {
-      const beforeFrameData = screenshots?.snapshotFrameData?.(sender.tab?.id);
+      const capture = screenshots?.observeAction(sender.tab?.id, request.payload?.timestamp);
       // Observe immediately; only committing the result belongs on the action
       // queue. Otherwise a rapid sequence starts each 1.2s window seconds late.
-      const validation = actionLog.logClick(request, sender, { beforeFrameData, deferCommit: true });
+      const validation = actionLog.logClick(request, sender, { ...capture, deferCommit: true });
       validation.catch(() => {}); // The reserved queue slot reports any failure.
       const captured = accessibility?.captureAction(request.payload, sender);
       captured?.catch(() => {}); // A filtered click does not need its AX result.

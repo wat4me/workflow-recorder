@@ -6,6 +6,7 @@
     const { getEditableTarget, getEditableValue } = globalThis.RecorderTargeting;
     const activeTimers = new Map();
     let lastKnownValues = new WeakMap();
+    let captureTimes = new WeakMap();
     let userTouchedInputs = new WeakSet();
     const committedTimers = new Set();
     let lastUserTouchedInput = null;
@@ -40,6 +41,8 @@
     function recordValue(target) {
       const editable = getEditableTarget(target);
       if (!editable || !userTouchedInputs.has(editable)) return;
+      const captureTiming = captureTimes.get(editable);
+      captureTimes.delete(editable);
       const value = inputValue(editable);
       if (value === "" && clickClear?.target === editable && clickClear.confirm()) {
         // The click already accounts for this clear. Update the baseline so
@@ -58,7 +61,7 @@
         target: window.SemanticElementAnalyzer.analyze(editable),
         value,
         inputKind: editable.isContentEditable ? "contenteditable" : "text"
-      });
+      }, undefined, { captureTiming });
     }
 
     function flushTarget(target) {
@@ -107,6 +110,7 @@
       activeTimers.clear();
       committedTimers.clear();
       lastKnownValues = new WeakMap();
+      captureTimes = new WeakMap();
       userTouchedInputs = new WeakSet();
       lastUserTouchedInput = null;
       clickClear = null;
@@ -135,9 +139,12 @@
     function handleInput(event) {
       // Composition events carry intermediate text; the input event after
       // compositionend commits the value the user actually produced.
-      if (!event.isTrusted || event.isComposing) return;
+      if (!event.isTrusted) return;
       const target = getEditableTarget(event.target);
       if (!target) return;
+      const now = Date.now();
+      captureTimes.set(target, { startAt: captureTimes.get(target)?.startAt ?? now, endAt: now });
+      if (event.isComposing) return;
       // A trusted input event is a separate edit, including native clears.
       if (clickClear?.target === target) clickClear = null;
       markUserTouched(target, false);
@@ -168,6 +175,21 @@
           target: window.SemanticElementAnalyzer.analyze(target),
           value: target.value,
           label: selectedOption ? selectedOption.text.trim() : ""
+        });
+        return;
+      }
+      if (tagName === "INPUT" && (target.getAttribute("type") || "").toLowerCase() === "file") {
+        if (!event.isTrusted) return;
+        if (!window.SemanticElementAnalyzer) return;
+        const files = Array.from(target.files || []).slice(0, 50).map(file => ({
+          name: String(file?.name || ""),
+          size: Number.isFinite(file?.size) ? file.size : null,
+          type: String(file?.type || "")
+        }));
+        recordAction({
+          type: "upload",
+          target: window.SemanticElementAnalyzer.analyze(target),
+          files
         });
         return;
       }

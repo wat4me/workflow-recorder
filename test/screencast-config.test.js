@@ -52,6 +52,30 @@ test("AX transport remains available when screenshot streaming is off", async ()
   assert.equal(manager.has(42), false);
 });
 
+test("the recent frame cache uses Chrome's paint time and bounds its history", async () => {
+  let receive;
+  globalThis.chrome = { debugger: {
+    attach: async () => {}, detach: async () => {}, sendCommand: async () => ({}),
+    onEvent: { addListener(listener) { receive = listener; } }, onDetach: { addListener() {} }
+  } };
+  const { createScreencastManager } = await import("../background/capture/screencast.js");
+  const manager = createScreencastManager();
+  await manager.start(42);
+
+  const epoch = 1700000000;
+  const emit = (offset, data) => receive({ tabId: 42 }, "Page.screencastFrame", {
+    data, sessionId: offset, metadata: { timestamp: epoch + offset }
+  });
+  for (let index = 0; index < 12; index++) emit(index, `frame-${index}`);
+  assert.equal(manager.getLatestFrame(42).at, (epoch + 11) * 1000);
+  assert.equal(manager.getFrameBefore(42, (epoch + 11) * 1000).data, "frame-10");
+  assert.equal(manager.getFrameBefore(42, (epoch + 4) * 1000), null);
+  emit(12, "a".repeat(4 * 1024 * 1024 + 1));
+  assert.equal(manager.getFrameBefore(42, (epoch + 12) * 1000), null);
+  assert.equal(manager.getLatestFrame(42).sessionId, 12);
+  await manager.stopAll();
+});
+
 /**
  * Recursively reads every .js file under the given source directories.
  * Recursion matters: the sources are nested now, and a non-recursive scan would

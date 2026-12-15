@@ -126,3 +126,17 @@ test("the saved preference skips screenshot reads in both single and batch docum
     assert.equal(strFromU8(document), "# Recorded workflow\n");
   }
 });
+
+test("batch export keeps cases whose names collide with generated ZIP directories", async () => {
+  const { api, downloaded } = loadExport(new Map(), {}, { generate: actions => actions[0].id });
+  const longName = "长".repeat(120);
+  const names = ["审批", "审批", "审批-2", "Report", "report", longName, longName];
+  await api.exportWorkflowBatch(names.map((name, index) => ({ name, actions: [{ id: `case-${index}` }] })), "batch", false);
+
+  const files = unzipSync(new Uint8Array(await downloaded().blob.arrayBuffer()));
+  const folders = ["审批", "审批-3", "审批-2", "Report", "report-2", longName, `${longName.slice(0, 118)}-2`];
+  assert.deepEqual(Object.keys(files), folders.map(folder => `${folder}/${folder}.md`));
+  for (const [index, folder] of folders.entries()) {
+    assert.equal(strFromU8(files[`${folder}/${folder}.md`]), `case-${index}`);
+  }
+});

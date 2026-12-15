@@ -5,6 +5,17 @@ export function createConsolePreview({ t, sendRuntimeMessage, MESSAGE, notify, r
   const targetTabConfirm = document.getElementById("target-tab-confirm");
   const intentButton = document.getElementById("preview-intent-btn");
   const continueButton = document.getElementById("preview-continue-btn");
+  const copyButton = document.getElementById("preview-copy-task-btn");
+  const copyMenuButton = document.getElementById("preview-copy-task-menu-btn");
+  const copyMenu = document.getElementById("preview-copy-task-menu");
+  const COPY_TEMPLATE_KEY = "copyTaskTemplate";
+  const TEMPLATE_LABELS = {
+    agent: ["copyTemplateAgent", "浏览器 Agent 执行"],
+    automation: ["copyTemplateAutomation", "生成自动化测试脚本"],
+    bugReport: ["copyTemplateBugReport", "Bug 复现与排查报告"],
+    sop: ["copyTemplateSop", "可读操作手册（SOP）"]
+  };
+  let copyTemplate = "agent";
   const intentPane = document.getElementById("preview-intent-pane");
   const intentOverview = intentPane.querySelector(".preview-intent-overview");
   const intentList = document.getElementById("preview-intent-list");
@@ -15,13 +26,14 @@ export function createConsolePreview({ t, sendRuntimeMessage, MESSAGE, notify, r
   let openingCase = false;
   let previewCase = null;
   let editor = null;
+  let annotatingSelection = false;
   let ranges = [];
   let starts = new Map();
   let selectedTargetTabId = null;
   let previewRequest = 0;
   let revealFrame = 0;
   const stepsContainer = document.getElementById("preview-steps-container");
-  const { overlappingSteps, selectionRange, annotateRangeLabel, confirmReplace } = globalThis.RecorderIntentDialog;
+  const { overlappingSteps, selectionRange, selectedAnnotationRange, annotateRangeLabel, confirmReplace } = globalThis.RecorderIntentDialog;
   /**
    * Range picking while the annotation editor is open: click a start and an end
    * card, drag across cards, or Shift+click to extend. Picked ranges go through
@@ -109,31 +121,34 @@ export function createConsolePreview({ t, sendRuntimeMessage, MESSAGE, notify, r
     });
   }
 
-  /**
-   * Checking steps turns the pane's add button into "标注第 2–5 步". Steps left
-   * unchecked inside that range are tinted, since the test step includes them.
-   */
   function onSelection(indices) {
     if (editor || !previewCase) return;
     const range = selectionRange(indices);
-    addIntent.textContent = range ? annotateRangeLabel(range) : t("intentNewStep", [], "新增测试步骤");
-    addIntent.title = range?.gaps ? t("intentAnnotateGapHint", [], "包含中间未勾选的步骤") : "";
+    addIntent.textContent = range?.gaps ? t("intentAnnotateSelected", [], "标注所选")
+      : range ? annotateRangeLabel(range) : t("intentNewStep", [], "新增测试步骤");
+    addIntent.title = range?.gaps ? t("intentAnnotateGapHint", [], "所选步骤不连续") : "";
     addIntent.classList.toggle("btn-primary", Boolean(range));
     addIntent.classList.toggle("btn-secondary", !range);
-    stepsContainer.classList.toggle("has-range-gaps", Boolean(range?.gaps));
-    previewStepView.highlightRange(range?.gaps ? range.start - 1 : null, range?.gaps ? range.end - 1 : null);
     if (range && intentPane.hidden) setIntentOpen(true);
   }
 
   /** Annotates the checked steps: confirm what they replace, then open the editor on them. */
   async function annotateSelection() {
-    const range = selectionRange(previewStepView.selectedIndices());
-    if (!range || !previewCase || editor) return;
-    const confirmed = new Set();
-    const overlapping = overlappingSteps(previewCase.intent?.steps, range, previewCase.actions.length);
-    if (!(await confirmDiscard(overlapping, t("intentOverlapDiscardContinue", [], "继续选择"), confirmed))) return;
-    previewStepView.clearSelection();
-    await editAnnotation(null, { range, confirmed });
+    if (!previewCase || editor || annotatingSelection) return;
+    annotatingSelection = true;
+    try {
+      const currentCase = previewCase;
+      await previewStepView.settleSelection();
+      if (currentCase !== previewCase || editor) return;
+      const range = selectedAnnotationRange(previewStepView.selectedIndices());
+      if (!range) return;
+      const confirmed = new Set();
+      const overlapping = overlappingSteps(currentCase.intent?.steps, range, currentCase.actions.length);
+      if (!(await confirmDiscard(overlapping, t("intentOverlapDiscardContinue", [], "继续选择"), confirmed))) return;
+      if (currentCase === previewCase) await editAnnotation(null, { range, confirmed });
+    } finally {
+      annotatingSelection = false;
+    }
   }
 
   function cardIndexAt(target) {
@@ -419,6 +434,82 @@ export function createConsolePreview({ t, sendRuntimeMessage, MESSAGE, notify, r
     setIntentOpen(annotate || ranges.length > 0);
     previewStepView.renderSteps(previewCase.actions, {});
   }
+
+  function closeCopyMenu() {
+    if (!copyMenu || !copyMenuButton) return;
+    copyMenu.hidden = true;
+    copyMenuButton.setAttribute("aria-expanded", "false");
+  }
+
+  function syncCopyMenu() {
+    if (!copyMenu) return;
+    for (const option of copyMenu.querySelectorAll(".copy-task-option[data-template]")) {
+      const selected = option.dataset.template === copyTemplate;
+      option.setAttribute("aria-checked", String(selected));
+      option.classList.toggle("is-selected", selected);
+    }
+  }
+
+  chrome.storage.local.get(COPY_TEMPLATE_KEY).then(stored => {
+    if (TEMPLATE_LABELS[stored?.[COPY_TEMPLATE_KEY]]) {
+      copyTemplate = stored[COPY_TEMPLATE_KEY];
+      syncCopyMenu();
+    }
+  }).catch(() => {});
+
+  async function copyPreviewCase(template = copyTemplate) {
+    if (!previewCase?.actions?.length) return;
+    const activeTemplate = TEMPLATE_LABELS[template] ? template : "agent";
+    try {
+      const language = globalThis.RecorderI18n.getLanguage?.() || "zh_CN";
+      const text = globalThis.StepDocGenerator.generateTask(
+        previewCase.name || t("unnamedCase", [], "未命名用例"),
+        previewCase.actions,
+        language,
+        previewCase.intent || null,
+        activeTemplate
+      );
+      await navigator.clipboard.writeText(text);
+      const entry = TEMPLATE_LABELS[activeTemplate];
+      const templateName = entry ? t(entry[0], [], entry[1]) : "";
+      notify(activeTemplate === "agent"
+        ? t("copyTaskCopied", [], "任务说明已复制")
+        : t("copyTaskTemplateCopied", [templateName], `已复制（${templateName}）`));
+    } catch (error) {
+      reportError(error.message || t("copyFailed", [], "复制失败"));
+    }
+  }
+
+  copyButton?.addEventListener("click", () => {
+    closeCopyMenu();
+    copyPreviewCase(copyTemplate);
+  });
+  copyMenuButton?.addEventListener("click", event => {
+    event.stopPropagation();
+    const opening = copyMenu.hidden;
+    copyMenu.hidden = !opening;
+    copyMenuButton.setAttribute("aria-expanded", String(opening));
+    if (opening) syncCopyMenu();
+  });
+  copyMenu?.addEventListener("click", event => {
+    const option = event.target.closest(".copy-task-option[data-template]");
+    if (!option) return;
+    const selected = option.dataset.template;
+    if (TEMPLATE_LABELS[selected]) {
+      copyTemplate = selected;
+      syncCopyMenu();
+      chrome.storage.local.set({ [COPY_TEMPLATE_KEY]: selected }).catch(() => {});
+    }
+    closeCopyMenu();
+    copyPreviewCase(copyTemplate);
+  });
+  document.addEventListener("click", event => {
+    if (copyMenu && !copyMenu.hidden && !copyMenu.contains(event.target)
+        && !copyMenuButton?.contains(event.target)) closeCopyMenu();
+  });
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") closeCopyMenu();
+  });
 
   document.getElementById("preview-back-btn").addEventListener("click", () => setView("library"));
   intentButton.addEventListener("click", () => setIntentOpen(intentPane.hidden));

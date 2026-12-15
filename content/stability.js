@@ -15,6 +15,7 @@
     "div#nprogress"
   ];
   const framePrimerMarker = Symbol.for("workflow-recorder.screencast-frame-primer");
+  const assertPickerMarker = Symbol.for("workflow-recorder.assert-picker");
 
   function create({ beforeInteraction } = {}) {
     let effectVersion = 0;
@@ -99,13 +100,16 @@
       clickEffects.observe(meaningful);
     }
 
+    function isInternalOverlayNode(node) {
+      return !!(node?.[framePrimerMarker] || node?.[assertPickerMarker]
+        || node?.host?.[framePrimerMarker] || node?.host?.[assertPickerMarker]
+        || node?.parentNode?.host?.[framePrimerMarker] || node?.parentNode?.host?.[assertPickerMarker]);
+    }
+
     function isFramePrimerMutation(mutation) {
-      const target = mutation.target;
-      if (target?.host?.[framePrimerMarker] || target?.[framePrimerMarker]) return true;
+      if (isInternalOverlayNode(mutation.target)) return true;
       if (mutation.type !== "childList") return false;
-      return [...mutation.addedNodes, ...mutation.removedNodes].every(node =>
-        node?.[framePrimerMarker] || node?.parentNode?.host?.[framePrimerMarker]
-      );
+      return [...mutation.addedNodes, ...mutation.removedNodes].every(isInternalOverlayNode);
     }
 
     const effectObserver = new MutationObserver(applyRecords);

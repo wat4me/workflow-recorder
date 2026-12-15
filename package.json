@@ -1,6 +1,6 @@
 {
   "name": "workflow-recorder",
-  "version": "1.4.0",
+  "version": "1.5.1",
   "private": true,
   "license": "MIT",
   "engines": {
@@ -8,7 +8,7 @@
   },
   "scripts": {
     "test": "node --test",
-    "test:integration": "node --test e2e/lifecycle.spec.js",
+    "test:integration": "node --test --test-concurrency=1 e2e/lifecycle.spec.js e2e/intent.spec.js",
     "test:all": "npm test && npm run test:integration",
     "check": "node scripts/check-js.js",
     "lint": "node scripts/check-js.js",

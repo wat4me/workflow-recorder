@@ -27,3 +27,10 @@
   width: 160px;
   height: 90px;
 }
+
+/* Match the loaded screenshot box (160x90 + 2px surface border) so lazy loading
+   thumbnails above the viewport never expands cards and pushes scrollTop down. */
+.console-panel .step-media:is(.is-loading, .is-missing) {
+  width: 162px;
+  height: 92px;
+}

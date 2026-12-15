@@ -44,9 +44,11 @@ export function createActionLog({ t, scope, screenshots, mediaCleanup, notifySte
    * element, so a typed word is one step instead of one step per keystroke.
    * Returns true when it was absorbed.
    */
-  async function mergeIntoPrecedingType(payload, senderTab) {
+  async function mergeIntoPrecedingType(payload, senderTab, captureWindow, beforeActionId = null) {
     const order = await actionStore.readOrder();
-    const lastAction = order.length > 0 ? await actionStore.readAction(order[order.length - 1]) : null;
+    const anchorIndex = beforeActionId ? order.indexOf(beforeActionId) : -1;
+    const prevIndex = anchorIndex >= 0 ? anchorIndex - 1 : order.length - 1;
+    const lastAction = prevIndex >= 0 ? await actionStore.readAction(order[prevIndex]) : null;
     const sameTarget = lastAction?.type === "type"
       && lastAction.pageName === payload.pageName
       && lastAction.target
@@ -71,7 +73,8 @@ export function createActionLog({ t, scope, screenshots, mediaCleanup, notifySte
     };
 
     const targetId = await applyStepChange(lastAction, changes, { activeCaseId: null });
-    if (willCapture) screenshots.schedule(targetId, senderTab, lastAction.type, payload.frameId ? payload.timestamp : 0);
+    if (willCapture) screenshots.schedule(targetId, senderTab, lastAction.type,
+      payload.frameId ? captureWindow?.afterAt ?? payload.timestamp : 0, captureWindow);
     return true;
   }
 
@@ -116,6 +119,35 @@ export function createActionLog({ t, scope, screenshots, mediaCleanup, notifySte
     return copy.id;
   }
 
+  /**
+   * Finds 1-2 immediately preceding click steps on the exact same target that
+   * belong to a double-click sequence (within 800ms), so double-clicking does
+   * not leave stray click steps behind.
+   */
+  async function findClicksToFoldForDblClick(payload, beforeActionId = null) {
+    const domPath = payload.target?.domPath;
+    if (typeof domPath !== "string" || !domPath) return [];
+    const order = await actionStore.readOrder();
+    const anchorIndex = beforeActionId ? order.indexOf(beforeActionId) : -1;
+    const tailEnd = anchorIndex >= 0 ? anchorIndex : order.length;
+    const folded = [];
+    for (let offset = 1; offset <= 2 && tailEnd - offset >= 0; offset++) {
+      const prev = await actionStore.readAction(order[tailEnd - offset]);
+      const delta = Number(payload.timestamp) - Number(prev?.timestamp);
+      const sameTarget = prev?.type === "click"
+        && prev.pageName === payload.pageName
+        && (prev.frameId ?? 0) === payload.frameId
+        && (prev.documentId ?? null) === payload.documentId
+        && prev.url === payload.url
+        && prev.target?.domPath === domPath
+        && Number.isFinite(delta) && delta >= 0 && delta <= 800
+        && !prev.openedChildPage && !prev.frameClosedAfterClick && !prev.frameNavigatedAfterClick;
+      if (!sameTarget) break;
+      folded.unshift(prev);
+    }
+    return folded;
+  }
+
   /** Only a fresh recording's first root-page navigation is a workflow step. */
   async function isOpeningLifecycleStep(payload) {
     if (payload.type !== "navigate" && payload.type !== "newPage") return false;
@@ -130,7 +162,7 @@ export function createActionLog({ t, scope, screenshots, mediaCleanup, notifySte
       : write();
   }
 
-  async function logUnlocked(payload, senderTab, { beforeFrameData = null, frameId = 0, documentId = null,
+  async function logUnlocked(payload, senderTab, { beforeFrameData, captureWindow, frameId = 0, documentId = null,
     beforeActionId, openedTab } = {}) {
     if (!senderTab) return;
     // Browser-provided identity prevents identical paths in different documents
@@ -150,6 +182,7 @@ export function createActionLog({ t, scope, screenshots, mediaCleanup, notifySte
       "tabsMapping",
       "recordingTabIds",
       "nextPageNumber",
+      actionStore.INSERT_BEFORE_KEY,
       // Read on the same round trip the step already pays for, so a recording
       // whose screenshots are turned off costs no extra storage traffic.
       CAPTURE_SETTINGS_KEY,
@@ -160,6 +193,9 @@ export function createActionLog({ t, scope, screenshots, mediaCleanup, notifySte
       return;
     }
     const capturePlan = recordingCapturePlanFor(data);
+    if (!beforeActionId && typeof data[actionStore.INSERT_BEFORE_KEY] === "string" && data[actionStore.INSERT_BEFORE_KEY]) {
+      beforeActionId = data[actionStore.INSERT_BEFORE_KEY];
+    }
 
     const tabIds = openedTab ? [senderTab.id, openedTab.tabId] : [senderTab.id];
     const [pageName, openedPageName] = await resolvePageNames(tabIds, data.tabsMapping || {}, data.nextPageNumber || 1);
@@ -172,7 +208,7 @@ export function createActionLog({ t, scope, screenshots, mediaCleanup, notifySte
       if (/^(https?|file):/i.test(openedTab.url || "")) payload.openedPageUrl = openedTab.url;
     }
 
-    if (payload.type === "type" && await mergeIntoPrecedingType(payload, senderTab)) return;
+    if (payload.type === "type" && await mergeIntoPrecedingType(payload, senderTab, captureWindow, beforeActionId)) return;
     if (isLifecycle && !(await isOpeningLifecycleStep(payload))) {
       console.log(`[Background] Filtering out non-opening ${payload.type} for ${payload.pageName}`);
       return;
@@ -181,6 +217,8 @@ export function createActionLog({ t, scope, screenshots, mediaCleanup, notifySte
       const change = scope.findBrowserContextChange?.(senderTab.id, payload.timestamp);
       if (change?.type === "javascript-dialog") beforeActionId = change.actionId;
     }
+    const foldedClicks = payload.type === "dblclick" ? await findClicksToFoldForDblClick(payload, beforeActionId) : [];
+    const reusedBeforeClick = foldedClicks.find(item => item.screenshotBeforeKey) || null;
 
     // Capture state is part of the step's first write, not a follow-up patch: the
     // step store was restructured so that recording a step costs one write, and a
@@ -199,24 +237,35 @@ export function createActionLog({ t, scope, screenshots, mediaCleanup, notifySte
         )
     );
 
-    // The "before" frame: the page as it looked when the action happened, taken
-    // from the live cache. For a click it was grabbed before the effect ran (see
-    // logClick); for other actions we grab it now. Persist the blob before exposing
-    // its key on the step. Otherwise the panel can race the IndexedDB write, decide
-    // the image is missing, and keep that stale result because the key itself never
-    // changes. A failed before-frame write simply leaves a valid single-frame step.
-    const beforeData = willCapture ? beforeFrameData || screenshots.snapshotFrameData(senderTab.id) : null;
-    const beforeCandidateKey = beforeData ? screenshots.beforeKeyFor(payload.id) : null;
-    const highlightBox = (payload.type === "drag" ? payload.source : payload.target)?.boundingBox || null;
-    const beforeKey = beforeCandidateKey
-      ? await screenshots.storeFrameBlob(beforeCandidateKey, beforeData, highlightBox)
-      : null;
-    if (beforeKey) {
-      payload.screenshotBeforeKey = beforeKey;
-      // Only this explicit field opts a frame into an overlay. Legacy images
-      // already contain their highlight and must not be highlighted twice.
-      if (highlightBox?.coordinateSpace === "top-viewport") {
-        payload.screenshotBeforeHighlight = { ...highlightBox };
+    let newBeforeKey = null;
+    if (willCapture && payload.type === "assert") {
+      // Assertions are read-only checks that do not mutate the page, so keep a
+      // single clean screenshot (captured after the picker overlay closes)
+      // instead of duplicating before/after frames.
+    } else if (willCapture && reusedBeforeClick) {
+      // Carry forward the earliest click's before-frame so the double-click shows
+      // the clean state before the first click touched the row/control.
+      payload.screenshotBeforeKey = reusedBeforeClick.screenshotBeforeKey;
+      if (reusedBeforeClick.screenshotBeforeHighlight) {
+        payload.screenshotBeforeHighlight = { ...reusedBeforeClick.screenshotBeforeHighlight };
+      }
+    } else {
+      // Null means the reported action had no eligible before-frame. Preserve that
+      // decision through the action queue. Publish the blob before exposing its key.
+      const beforeData = willCapture && (beforeFrameData === undefined
+        ? screenshots.snapshotFrameData(senderTab.id) : beforeFrameData);
+      const beforeCandidateKey = beforeData ? screenshots.beforeKeyFor(payload.id) : null;
+      const highlightBox = (payload.type === "drag" ? payload.source : payload.target)?.boundingBox || null;
+      newBeforeKey = beforeCandidateKey
+        ? await screenshots.storeFrameBlob(beforeCandidateKey, beforeData, highlightBox)
+        : null;
+      if (newBeforeKey) {
+        payload.screenshotBeforeKey = newBeforeKey;
+        // Only this explicit field opts a frame into an overlay. Legacy images
+        // already contain their highlight and must not be highlighted twice.
+        if (highlightBox?.coordinateSpace === "top-viewport") {
+          payload.screenshotBeforeHighlight = { ...highlightBox };
+        }
       }
     }
 
@@ -228,12 +277,23 @@ export function createActionLog({ t, scope, screenshots, mediaCleanup, notifySte
     } catch (error) {
       // The blob landed but no step can reference it. Use the same reference-aware
       // cleanup path as deletion so a coincident saved-case write cannot lose media.
-      if (beforeKey) await mediaCleanup.deleteUnreferenced([beforeKey]);
+      if (newBeforeKey) await mediaCleanup.deleteUnreferenced([newBeforeKey]);
       throw error;
+    }
+    if (foldedClicks.length > 0) {
+      // Remove folded clicks AFTER appending dblclick so any reused before-frame key
+      // stays continuously referenced throughout cleanup.
+      const removed = await actionStore.removeActions(foldedClicks.map(item => item.id), { activeCaseId: null });
+      const discardedKeys = removed.flatMap(item => [item.screenshotKey, item.screenshotBeforeKey])
+        .filter(key => key && key !== payload.screenshotBeforeKey);
+      if (discardedKeys.length > 0) {
+        mediaCleanup.deleteUnreferenced(discardedKeys).catch(() => {});
+      }
     }
     // Top-document observers cannot see input/click events inside an iframe.
     // Keep a quiet boundary for those actions even if the outer page is idle.
-    if (willCapture) screenshots.schedule(payload.id, senderTab, payload.type, frameId ? payload.timestamp : 0);
+    if (willCapture) screenshots.schedule(payload.id, senderTab, payload.type,
+      frameId ? captureWindow?.afterAt ?? payload.timestamp : 0, captureWindow);
     console.debug("[Background] Action saved:", payload.type);
   }
 
@@ -246,10 +306,7 @@ export function createActionLog({ t, scope, screenshots, mediaCleanup, notifySte
     const senderTab = sender.tab;
     if (!senderTab?.id) return { success: false, error: t("errorNoClickPage", [], "未找到点击所在网页") };
 
-    // Grabbed now, before the effect-validation wait below and before any
-    // navigation the click triggers -- this is the page as the user saw it when
-    // they clicked. It stays valid even if the click closes the tab.
-    const beforeFrameData = options.beforeFrameData ?? screenshots.snapshotFrameData(senderTab.id);
+    const { beforeFrameData = screenshots.snapshotFrameData(senderTab.id), captureWindow } = options;
     const clickAt = Number(request.payload?.timestamp) || Date.now();
     const validationStartedAt = Date.now();
     const validationDeadline = Math.min(clickAt, validationStartedAt) + CLICK_EFFECT_TIMEOUT_MS;
@@ -261,6 +318,7 @@ export function createActionLog({ t, scope, screenshots, mediaCleanup, notifySte
       validationMs: Date.now() - validationStartedAt
     });
     let domChanged = false;
+    let checkedState;
     let sourceFrameChange = null;
     let browserContextChange = null;
     let interrupted = false;
@@ -327,7 +385,10 @@ export function createActionLog({ t, scope, screenshots, mediaCleanup, notifySte
               throw new Error("No in-window cached effect");
             }
             if (!result?.changed) throw new Error("No DOM change observed");
-            return { domChanged: true };
+            return {
+              domChanged: true,
+              ...(result.checkedState !== undefined ? { checkedState: result.checkedState } : {})
+            };
           }),
           (expired ? Promise.resolve(null) : scope.waitForBrowserContextChange(senderTab.id, clickAt, timeRemaining()))
             .then(change => {
@@ -344,6 +405,7 @@ export function createActionLog({ t, scope, screenshots, mediaCleanup, notifySte
           })
         ]);
         domChanged = !!outcome.domChanged;
+        if (outcome.checkedState !== undefined) checkedState = outcome.checkedState;
         sourceFrameChange = outcome.sourceFrameChange || null;
         browserContextChange = outcome.browserContextChange || null;
         interrupted = !!outcome.interrupted;
@@ -366,7 +428,9 @@ export function createActionLog({ t, scope, screenshots, mediaCleanup, notifySte
       navigated = !interrupted;
     }
 
-    if (!interrupted) browserContextChange ||= scope.findBrowserContextChange(senderTab.id, clickAt);
+    if (!interrupted && (!browserContextChange || browserContextChange.type === "window-created")) {
+      browserContextChange = scope.findBrowserContextChange(senderTab.id, clickAt) || browserContextChange;
+    }
     if (!interrupted && request.expectNewPage && !browserContextChange && timeRemaining() > 0) {
       browserContextChange = await scope.waitForBrowserContextChange(senderTab.id, clickAt, Math.min(timeRemaining(), 200));
     }
@@ -382,7 +446,9 @@ export function createActionLog({ t, scope, screenshots, mediaCleanup, notifySte
         })]);
       } finally { clearTimeout(frameTimer); }
     }
-    if (!request.forceValid && !domChanged && !navigated && !browserContextChange && !sourceFrameChange) {
+    const observedEffect = domChanged || navigated || Boolean(browserContextChange) || Boolean(sourceFrameChange);
+    const namedButtonFallback = !observedEffect && !request.forceValid && request.namedButtonIntent === true;
+    if (!request.forceValid && !namedButtonFallback && !observedEffect) {
       // The only gate that cannot be decided in the page, because it needs the
       // cross-tab view, and the one that hid a missing step best: the click looks
       // identical to a stray one. Report what was actually observed, so the next
@@ -407,6 +473,7 @@ export function createActionLog({ t, scope, screenshots, mediaCleanup, notifySte
     // about the flow rather than about a screenshot, so it gets its own field --
     // the exported document needs it to name the handle the next steps run on.
     const commit = async (payload = request.payload) => {
+      if (checkedState !== undefined) payload.checkedState = checkedState;
       if (browserContextChange && browserContextChange.type !== "javascript-dialog") {
         payload.screenshotSkippedReason = SCREENSHOT_SKIPPED_REASON.opensChildPage;
         payload.openedChildPage = true;
@@ -422,9 +489,10 @@ export function createActionLog({ t, scope, screenshots, mediaCleanup, notifySte
         const tab = Number.isInteger(windowId) && openedUrl ? null : await chrome.tabs.get(tabId).catch(() => null);
         openedTab = { tabId, windowId: windowId ?? tab?.windowId, url: openedUrl || tab?.pendingUrl || tab?.url };
       }
-      await log(payload, senderTab, { beforeFrameData, frameId: sender.frameId, documentId: sender.documentId,
+      await log(payload, senderTab, { beforeFrameData, captureWindow, frameId: sender.frameId, documentId: sender.documentId,
         beforeActionId, openedTab });
       debugDecision("recorded", { domChanged, navigated, browserContextChange: !!browserContextChange, sourceFrameChange,
+        ...(namedButtonFallback ? { fallback: "aria-labelled-button" } : {}),
         forced: !!request.forceValid, forcedReason: request.forceValid
           ? (payload.target?.tagName === "canvas" ? "canvas" : payload.target?.tagName === "a" ? "hyperlink" : "file-input-or-explicit-handler") : null });
       notifyStepsUpdated();
@@ -444,7 +512,7 @@ export function createActionLog({ t, scope, screenshots, mediaCleanup, notifySte
       return { success: false, error: t("invalidClickTargetName", [], "名称最多可输入 120 个字符") };
     }
     const action = typeof actionId === "string" ? await actionStore.readAction(actionId) : null;
-    if (action?.type !== "click") {
+    if (!["click", "dblclick", "rightClick"].includes(action?.type)) {
       return { success: false, error: t("errorStepNotFound", [], "步骤不存在") };
     }
 
@@ -469,6 +537,61 @@ export function createActionLog({ t, scope, screenshots, mediaCleanup, notifySte
     }
     if (action.value === value) return { success: true };
     await applyStepChange(action, { value }, { activeCaseId: null });
+    notifyStepsUpdated();
+    return { success: true };
+  }
+
+  const VALID_ASSERT_MODES = new Set(["visible", "text", "nonEmpty", "value", "state", "custom"]);
+
+  function sanitizeAssertChecks(checks) {
+    if (!Array.isArray(checks)) return null;
+    const cleaned = [];
+    for (let i = 0; i < checks.length; i++) {
+      const item = checks[i];
+      if (!item || typeof item !== "object") continue;
+      const mode = VALID_ASSERT_MODES.has(item.mode) ? item.mode : "visible";
+      const expected = typeof item.expected === "string" ? item.expected.replace(/\s+/g, " ").trim().slice(0, 300) : "";
+      const sample = typeof item.sample === "string" ? item.sample.replace(/\s+/g, " ").trim().slice(0, 300) : "";
+      const label = typeof item.label === "string" ? item.label.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+      if (mode === "custom" && !expected) continue;
+      cleaned.push({
+        id: typeof item.id === "string" && item.id ? item.id : `chk_${Date.now()}_${i}`,
+        mode,
+        expected,
+        ...(sample ? { sample } : {}),
+        ...(label ? { label } : {}),
+        ...(item.target && typeof item.target === "object" ? { target: item.target } : {}),
+        ...(item.evidence && typeof item.evidence === "object" ? { evidence: item.evidence } : {})
+      });
+    }
+    return cleaned;
+  }
+
+  async function editAssertNote(actionId, note, checks = undefined) {
+    if (typeof note !== "string" || note.length > 300) {
+      return { success: false, error: t("invalidAssertNote", [], "断言说明最多可输入 300 个字符") };
+    }
+    const action = typeof actionId === "string" ? await actionStore.readAction(actionId) : null;
+    if (action?.type !== "assert") {
+      return { success: false, error: t("errorStepNotFound", [], "步骤不存在") };
+    }
+    const cleanNote = note.replace(/\s+/g, " ").trim();
+    const nextAssertion = { ...(action.assertion || {}) };
+    if (cleanNote) nextAssertion.note = cleanNote;
+    else delete nextAssertion.note;
+
+    if (checks !== undefined) {
+      const cleanChecks = sanitizeAssertChecks(checks);
+      if (!cleanChecks || cleanChecks.length === 0) {
+        return { success: false, error: t("assertChecksRequired", [], "请至少保留 1 条验证项") };
+      }
+      nextAssertion.checks = cleanChecks;
+    }
+
+    if (JSON.stringify(nextAssertion) === JSON.stringify(action.assertion || {})) {
+      return { success: true };
+    }
+    await applyStepChange(action, { assertion: nextAssertion }, { activeCaseId: null });
     notifyStepsUpdated();
     return { success: true };
   }
@@ -509,5 +632,52 @@ export function createActionLog({ t, scope, screenshots, mediaCleanup, notifySte
     };
   }
 
-  return { renameClickTarget, editInputValue, deleteStep, deleteSteps, log, logClick, setDialogResult };
+  async function setInsertPoint(beforeActionId) {
+    if (!beforeActionId) {
+      await chrome.storage.local.set({ [actionStore.INSERT_BEFORE_KEY]: null });
+      notifyStepsUpdated();
+      return { success: true, insertBeforeActionId: null };
+    }
+    const order = await actionStore.readOrder();
+    if (typeof beforeActionId !== "string" || !order.includes(beforeActionId)) {
+      return { success: false, error: t("errorStepNotFound", [], "步骤不存在") };
+    }
+    await chrome.storage.local.set({ [actionStore.INSERT_BEFORE_KEY]: beforeActionId });
+    notifyStepsUpdated();
+    return { success: true, insertBeforeActionId: beforeActionId };
+  }
+
+  function moveFailure(reason) {
+    if (reason === "intent-conflict") {
+      return { success: false, error: t("errorStepIntentConflict", [], "移动会改变标注对应的操作，请先调整标注范围") };
+    }
+    return { success: false, error: reason === "out-of-bounds"
+      ? t("errorStepCannotMove", [], "步骤已在边界位置，无法移动")
+      : t("errorStepNotFound", [], "步骤不存在") };
+  }
+
+  async function moveStep(actionId, direction) {
+    if (typeof actionId !== "string" || !["up", "down"].includes(direction)) {
+      return { success: false, error: t("errorStepNotFound", [], "步骤不存在") };
+    }
+    const result = await actionStore.moveAction(actionId, direction, { activeCaseId: null });
+    if (!result.moved) return moveFailure(result.reason);
+    notifyStepsUpdated();
+    return { success: true, ...result };
+  }
+
+  async function reorderStep(actionId, target) {
+    if (typeof actionId !== "string" || !actionId) {
+      return { success: false, error: t("errorStepNotFound", [], "步骤不存在") };
+    }
+    const result = await actionStore.reorderAction(actionId, target, { activeCaseId: null });
+    if (!result.moved) {
+      if (result.reason === "unchanged") return { success: true, ...result };
+      return moveFailure(result.reason);
+    }
+    notifyStepsUpdated();
+    return { success: true, ...result };
+  }
+
+  return { renameClickTarget, editInputValue, editAssertNote, setInsertPoint, moveStep, reorderStep, deleteStep, deleteSteps, log, logClick, setDialogResult };
 }

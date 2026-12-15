@@ -233,12 +233,7 @@ export function attachFolders(ctx) {
     const badge = document.createElement("small");
     badge.textContent = String(count);
     button.append(label, badge);
-    button.addEventListener("click", () => {
-      ctx.selectedIds.clear();
-      ctx.activeFolderId = id;
-      searchScope.value = "current";
-      ctx.render();
-    });
+    button.addEventListener("click", () => ctx.openFolder(id));
     row.append(button);
     if (removable) {
       addFolderToggle(row, id, name, ctx.collapsedFolders, folderList);

@@ -234,7 +234,7 @@ test("click effects are validated before the write queue is free and commits ret
     probed.push({ clickId: request.debugClickId, options });
     return { changed: true };
   } };
-  const routes = createApplicationRoutes({ actionLog, queueAction, screenshots: { snapshotFrameData: () => null } });
+  const routes = createApplicationRoutes({ actionLog, queueAction, screenshots: { observeAction: () => ({ beforeFrameData: null }) } });
   const first = routes.logClickAction({ debugClickId: "first", payload: { id: "first", type: "click", url: rootTab.url, timestamp: Date.now() } },
     { tab: rootTab, frameId: 0, documentId: "original-document" });
   const second = routes.logClickAction({ debugClickId: "second", payload: { id: "second", type: "click", url: rootTab.url, timestamp: Date.now() } },

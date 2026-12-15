@@ -171,15 +171,16 @@
         threshold: DRAG_THRESHOLD_PX,
         draggableControl: drag.draggableControl, moved, native: !!drag.native
       });
+      const endAt = Date.now();
       recordAction({
         type: "drag",
         source: window.SemanticElementAnalyzer.analyze(sourceElement),
         target: window.SemanticElementAnalyzer.analyze(targetElement),
         start: drag.start,
         end,
-        duration: Date.now() - drag.startTime,
+        duration: endAt - drag.startTime,
         path: drag.path
-      });
+      }, undefined, { captureTiming: { startAt: drag.startTime, endAt } });
     }
 
     function reset() {

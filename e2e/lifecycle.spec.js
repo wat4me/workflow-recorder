@@ -371,6 +371,7 @@ test("A B C tabs keep independent drafts while recorded child tabs share their p
   await waitForActions(worker, list => list.length > aState.actions.length);
   await pressRecord();
   await waitForCondition(async () => !(await worker.evaluate(() => chrome.storage.local.get("isRecording"))).isRecording, "A paused");
+  await panel.locator("#more-actions-btn").click();
   await panel.locator("#clear-steps-btn").click();
   await panel.locator(".confirm-submit").click();
   await panel.waitForFunction(() => document.querySelectorAll(".step-card").length === 0);
@@ -709,6 +710,16 @@ test("retention automatically discards the oldest recording at eleven while pres
   });
   t.after(() => context.close());
   const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker");
+  // A fresh worker initializes the case index and runs orphan cleanup before
+  // the test can safely seed cases and screenshots directly into storage.
+  await waitForCondition(
+    () => worker.evaluate(async () => {
+      const { lastScreenshotCleanupAt } = await chrome.storage.local.get("lastScreenshotCleanupAt");
+      return Boolean(lastScreenshotCleanupAt);
+    }),
+    "startup screenshot cleanup",
+    LOADED_MACHINE_TIMEOUT_MS
+  );
   await worker.evaluate(async () => {
     const writes = { isRecording: false, uiLanguage: "zh_CN", recordingConsentVersion: 3,
       captureSettings: { screenshots: false }, recordingDraftIndex: [],
@@ -956,6 +967,7 @@ test("folder trees collapse independently without changing selections or move ta
     .some(button => button.title === "New child" && button.classList.contains("is-active")));
   assert.equal(await toggle(sidebar, "root").getAttribute("aria-expanded"), "true");
   await page.setViewportSize({ width: 360, height: 800 });
+  await page.locator("#folder-drawer-toggle").click();
   await toggle(sidebar, "root").click();
   assert.equal(await row(sidebar, "child").isHidden(), true);
   await toggle(sidebar, "root").click();
@@ -1074,6 +1086,7 @@ test("folders can be renamed and moved by menu or drag without changing their ca
   await waitForCondition(async () => !(await readFolder("empty")), "delete through folder menu");
 
   await page.setViewportSize({ width: 360, height: 800 });
+  await page.locator("#folder-drawer-toggle").click();
   await openMenu("source");
   assert.equal(await page.locator(".folder-menu").evaluate(menu => {
     const rect = menu.getBoundingClientRect();
@@ -1084,6 +1097,7 @@ test("folders can be renamed and moved by menu or drag without changing their ca
   await page.keyboard.press("Escape");
   assert.equal(await page.locator(".folder-menu").count(), 0);
   await page.reload();
+  await page.locator("#folder-drawer-toggle").click();
   await folder("source").waitFor({ state: "visible" });
   assert.equal(await folder("source").locator(".case-folder-button").getAttribute("title"), "Renamed");
   assert.deepEqual(await readCases(worker), beforeCases);
@@ -1251,6 +1265,13 @@ test("public workbench organizes file actions and keeps Bridge records hidden", 
     for (const width of [1280, 900, 760, 600, 360]) {
       await page.setViewportSize({ width, height: 900 });
       const plus = page.locator("#create-case-folder-btn");
+      const folders = page.locator("#folder-drawer-toggle");
+      assert.equal(await folders.isVisible(), width <= 760);
+      if (width <= 760) {
+        assert.equal(await plus.isHidden(), true);
+        await folders.click();
+        assert.equal(await folders.getAttribute("aria-expanded"), "true");
+      }
       assert.equal(await plus.isVisible(), true);
       assert.equal(await plus.evaluate(button => button.parentElement.classList.contains("case-folder-heading")), true);
       assert.equal((await plus.innerText()).trim(), "");
@@ -1259,6 +1280,8 @@ test("public workbench organizes file actions and keeps Bridge records hidden", 
       assert.equal(await page.locator(".library-head-actions #create-case-folder-btn").count(), 0);
       assert.equal(await page.locator(".library-head-actions #import-case-package-btn").count(), 1);
       assert.equal(await page.locator("#import-case-package-btn").isEnabled(), true);
+      assert.equal(await page.locator("#batch-export-cases-btn").isHidden(), true);
+      await page.locator("#case-library-select-all").check();
       for (const selector of ["#create-case-folder-btn", "#import-case-package-btn", "#batch-export-cases-btn", "#export-case-package-btn", "#batch-delete-cases-btn"]) {
         const button = page.locator(selector);
         await button.hover();
@@ -1274,6 +1297,11 @@ test("public workbench organizes file actions and keeps Bridge records hidden", 
       assert.match(await page.locator("#export-case-package-btn").getAttribute("title"), /\.swrcase/);
       assert.match(await page.locator("#import-case-package-btn").getAttribute("title"), /\.swrcase/);
       assert.equal((await page.locator("#batch-delete-cases-btn").innerText()).trim(), language === "zh_CN" ? "删除" : "Delete");
+      await page.locator("#case-library-select-all").uncheck();
+      if (width <= 760) {
+        await folders.click();
+        assert.equal(await plus.isHidden(), true);
+      }
     }
   }
 
@@ -1595,14 +1623,12 @@ test("step header controls share one center line in the recorder and preview", a
             const title = element.querySelector(".steps-section-title").getBoundingClientRect();
             const annotateButton = element.querySelector("#intent-btn");
             const annotate = annotateButton.getBoundingClientRect();
-            const clear = element.querySelector("#clear-steps-btn").getBoundingClientRect();
             const bounds = element.getBoundingClientRect();
             const list = document.querySelector("#steps-container").getBoundingClientRect();
             const style = getComputedStyle(element);
             return {
               aligned: Math.abs(select.left - first.left) < 1 && select.right < title.left &&
-                title.right < annotate.left && annotate.right < clear.left && clear.right <= bounds.right &&
-                Math.abs(annotate.top - clear.top) < 1 &&
+                title.right < annotate.left && annotate.right <= bounds.right &&
                 annotateButton.innerText.trim() === (document.documentElement.lang === "zh-CN" ? "标注意图" : "Annotate intent"),
               flat: style.borderTopWidth === "0px" && style.boxShadow === "none" &&
                 style.backgroundColor === "rgba(0, 0, 0, 0)",
@@ -1649,33 +1675,36 @@ test("step header controls share one center line in the recorder and preview", a
   // or deletes them.
   assert.equal(await preview.locator(".step-page-checkbox, .step-rename-btn, .step-delete-btn").count(), 0);
 
-  const page1 = panel.getByRole("checkbox", { name: "Select all steps on Tab 1" });
-  const page2 = panel.getByRole("checkbox", { name: "Select all steps on Tab 2" });
-  assert.equal(await page1.count(), 2, "each visit to the same page has a checkbox");
-  assert.deepEqual(await page1.evaluateAll(boxes => boxes.map(box => box.indeterminate)), [true, true]);
+  const page1 = panel.getByRole("checkbox", { name: "Select steps in this Tab 1 section" });
+  const page2 = panel.getByRole("checkbox", { name: "Select steps in this Tab 2 section" });
+  assert.equal(await page1.count(), 2, "each visit to the same page has its own segment checkbox");
+  assert.deepEqual(await page1.evaluateAll(boxes => boxes.map(box => box.indeterminate)), [true, false]);
+  assert.equal(await page1.last().isChecked(), false);
   assert.equal(await page2.isChecked(), false);
   await page1.first().check();
-  assert.equal(await page1.last().isChecked(), true);
-  assert.equal(await panel.locator(".step-select-checkbox:checked").count(), 8);
+  assert.equal(await page1.last().isChecked(), false, "checking the first Tab 1 visit must not check the later Tab 1 visit");
+  assert.equal(await panel.locator(".step-select-checkbox:checked").count(), 5);
 
   await panel.getByRole("button", { name: "Collapse Tab 1 (3 steps)" }).click();
   assert.deepEqual(await panel.locator(".step-index:visible").allTextContents(), ["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
   await panel.getByRole("button", { name: "Collapse Tab 1 (5 steps)" }).click();
   assert.deepEqual(await panel.locator(".step-index:visible").allTextContents(), ["6", "7", "8", "9"]);
   assert.equal(await page1.first().isChecked(), true);
+  assert.equal(await page1.last().isChecked(), false);
   assert.equal((await readActions(worker)).length, 12);
   await panel.getByRole("button", { name: "Expand Tab 1 (3 steps)" }).press("Enter");
   assert.deepEqual(await panel.locator(".step-index:visible").allTextContents(), ["6", "7", "8", "9", "10", "11", "12"]);
   assert.equal(await panel.getByRole("button", { name: "Expand Tab 1 (5 steps)" }).getAttribute("aria-expanded"), "false");
   await panel.getByRole("button", { name: "Expand Tab 1 (5 steps)" }).click();
-  assert.equal(await panel.locator(".step-select-checkbox:checked").count(), 8);
+  assert.equal(await panel.locator(".step-select-checkbox:checked").count(), 5);
   assert.equal(await panel.locator(".step-index:visible").count(), 12);
 
   await panel.locator("#step-select-all").check();
   assert.equal(await page2.isChecked(), true);
+  assert.equal(await page1.last().isChecked(), true);
   await page1.last().uncheck();
-  assert.equal(await page1.first().isChecked(), false);
-  assert.equal(await panel.locator(".step-select-checkbox:checked").count(), 4);
+  assert.equal(await page1.first().isChecked(), true, "unchecking the second Tab 1 visit leaves the first visit checked");
+  assert.equal(await panel.locator(".step-select-checkbox:checked").count(), 9);
   await page2.uncheck();
   await page1.last().check();
   await panel.locator("#batch-delete-steps-btn").click();
@@ -1741,7 +1770,8 @@ test("click names and input values can be edited and exported from their steps",
   await value.press("Escape");
 
   const downloaded = panel.waitForEvent("download");
-  await panel.locator("#download-doc-compact-btn").click();
+  await panel.locator("#more-actions-btn").click();
+  await panel.locator("#download-doc-btn").click();
   await panel.locator("#export-include-screenshots").uncheck();
   await panel.locator(".prompt-text-dialog .confirm-submit").click();
   const chunks = [];
@@ -1782,10 +1812,8 @@ test("recording download fits the icon toolbar and stays available at every widt
   const errors = [];
   panel.on("pageerror", error => errors.push(error.message));
   await panel.goto(`chrome-extension://${worker.url().split("/")[2]}/ui/popup.html`);
-  const download = panel.locator("#download-doc-compact-btn");
   const more = panel.locator("#more-actions-btn");
   const menuDownload = panel.locator("#download-doc-btn");
-  assert.equal(await download.isHidden(), true);
   assert.equal(await more.isHidden(), true);
   await writeActions(worker, [{
     id: "download-step", timestamp: 1, type: "click", pageName: "page1",
@@ -1796,7 +1824,8 @@ test("recording download fits the icon toolbar and stays available at every widt
   // The first download asks for a name and saves the screenshot preference.
   await panel.setViewportSize({ width: 360, height: 720 });
   const primedDownload = panel.waitForEvent("download");
-  await download.click();
+  await more.click();
+  await menuDownload.click();
   await panel.locator(".prompt-text-dialog input[type=text]").fill("responsive-download");
   const includeScreenshots = panel.locator("#export-include-screenshots");
   assert.equal(await includeScreenshots.isChecked(), true);
@@ -1812,20 +1841,14 @@ test("recording download fits the icon toolbar and stays available at every widt
     "the download saved the recording as a case"
   );
 
-  let iconDownloadChecked = false;
   for (const language of ["zh_CN", "en"]) {
     await panel.evaluate(language => globalThis.RecorderI18n.setLanguage(language), language);
-    const downloadWidths = new Map();
     for (const width of [1000, 561, 560, 420, 380, 360, 340, 330, 320, 300, 1000]) {
       await panel.setViewportSize({ width, height: 720 });
-      // Wait for the responsive toolbar layout.
       await panel.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      const narrow = width <= 560;
-      assert.equal(await download.isVisible(), narrow);
-      assert.equal(await more.isVisible(), !narrow);
-      const layout = await (narrow ? download : more).evaluate(button => {
+      assert.equal(await more.isVisible(), true);
+      const layout = await more.evaluate(button => {
         const record = document.querySelector("#record-btn");
-        const label = button.querySelector(".btn-label");
         const recordRect = record.getBoundingClientRect();
         const buttonRect = button.getBoundingClientRect();
         const utilities = document.querySelector(".header-utilities").getBoundingClientRect();
@@ -1837,40 +1860,24 @@ test("recording download fits the icon toolbar and stays available at every widt
             buttonRect.right <= utilities.left && utilities.right <= bounds.right &&
             recordRect.bottom <= caseActions.top &&
             record.scrollWidth <= record.clientWidth && button.scrollWidth <= button.clientWidth &&
-            Math.abs(recordRect.top - buttonRect.top) < 1,
-          labelVisible: !!label && label.getBoundingClientRect().width > 1 && getComputedStyle(label).display !== "none",
-          title: button.title,
-          accessibleName: button.getAttribute("aria-label")
+            Math.abs(recordRect.top - buttonRect.top) < 1
         };
       });
       assert.equal(layout.fits, true, `${language} toolbar fits at ${width}px`);
       const name = language === "zh_CN" ? "下载录制结果" : "Download recording";
-      if (narrow) {
-        assert.equal(layout.title, name);
-        assert.equal(layout.accessibleName, name);
-        assert.equal(layout.labelVisible, false);
-        downloadWidths.set(layout.labelVisible, width);
-      } else {
-        await more.click();
-        assert.equal(await menuDownload.isVisible(), true);
-        assert.equal((await menuDownload.innerText()).trim(), name);
-        await panel.keyboard.press("Escape");
-        assert.equal(await menuDownload.isHidden(), true);
-      }
+      await more.click();
+      assert.equal(await menuDownload.isVisible(), true);
+      assert.equal((await menuDownload.innerText()).trim(), name);
+      await panel.keyboard.press("Escape");
+      assert.equal(await menuDownload.isHidden(), true);
     }
 
-    assert.equal(downloadWidths.has(true), false);
-    iconDownloadChecked ||= downloadWidths.has(false);
-    for (const width of [1000, ...downloadWidths.values()]) {
+    for (const width of [1000, 360]) {
       await panel.setViewportSize({ width, height: 720 });
       const pending = panel.waitForEvent("download");
-      if (width > 560) {
-        await more.click();
-        await menuDownload.click();
-        assert.equal(await menuDownload.isHidden(), true);
-      } else {
-        await download.click();
-      }
+      await more.click();
+      await menuDownload.click();
+      assert.equal(await menuDownload.isHidden(), true);
       assert.equal(await panel.locator(".prompt-text-dialog input[type=text]").count(), 0);
       assert.equal(await includeScreenshots.isChecked(), false);
       await panel.locator(".prompt-text-dialog .confirm-submit").click();
@@ -1884,30 +1891,23 @@ test("recording download fits the icon toolbar and stays available at every widt
     }
   }
 
-  assert.equal(iconDownloadChecked, true, "the narrow layout exercises an icon-only download");
   // Every repeat exported the same unchanged workspace, so none of them banked a
   // second case.
   assert.equal((await readCases(worker)).length, 1, "a download does not save the same workspace twice");
-  await panel.setViewportSize({ width: 1000, height: 720 });
-  await more.click();
-  await panel.setViewportSize({ width: 360, height: 720 });
-  await panel.waitForFunction(() => document.querySelector("#more-actions-menu").hidden);
-  assert.equal(await more.getAttribute("aria-expanded"), "false");
   await worker.evaluate(() => chrome.storage.local.set({ isRecording: true }));
-  await download.waitFor({ state: "hidden" });
+  await more.waitFor({ state: "hidden" });
   await worker.evaluate(() => chrome.storage.local.set({ isRecording: false }));
-  await download.waitFor({ state: "visible" });
+  await more.waitFor({ state: "visible" });
   await writeActions(worker, []);
-  await download.waitFor({ state: "hidden" });
-  await panel.setViewportSize({ width: 1000, height: 720 });
-  assert.equal(await more.isHidden(), true);
+  await more.waitFor({ state: "hidden" });
   // Starting a different workspace must not reuse the previous download name.
   await worker.evaluate(() => chrome.storage.local.set({ activeCaseId: null, workspaceOrigin: null }));
   await writeActions(worker, [{ id:"another-workspace-step",timestamp:2,type:"click",pageName:"page1",
     target:{tagName:"button",accessibleName:"Another workspace"} }]);
   await panel.setViewportSize({width:360,height:720});
-  await download.waitFor({state:"visible"});
-  await download.click();
+  await more.waitFor({state:"visible"});
+  await more.click();
+  await menuDownload.click();
   const nameInput = panel.locator(".prompt-text-dialog input[type=text]");
   await nameInput.waitFor();
   assert.equal(await nameInput.inputValue(), "");
@@ -1920,13 +1920,15 @@ test("recording download fits the icon toolbar and stays available at every widt
   const savedCase = (await readCases(worker)).find(item=>item.name==="responsive-download");
   await panel.evaluate(id=>chrome.runtime.sendMessage({action:"loadCase",caseId:id}),savedCase.id);
   await panel.reload();
-  await download.waitFor({state:"visible"});
-  await download.click();
+  await more.waitFor({state:"visible"});
+  await more.click();
+  await menuDownload.click();
   assert.equal(await includeScreenshots.isChecked(), false);
   await includeScreenshots.check();
   await panel.locator(".prompt-text-dialog .confirm-cancel").click();
   const loadedDownload = panel.waitForEvent("download");
-  await download.click();
+  await more.click();
+  await menuDownload.click();
   assert.equal(await includeScreenshots.isChecked(), false);
   await panel.locator(".prompt-text-dialog .confirm-submit").click();
   assert.equal((await loadedDownload).suggestedFilename(), "responsive-download.zip");
@@ -2047,7 +2049,7 @@ test("recording controls use the light theme and expose icon descriptions at eve
       color: getComputedStyle(button).color
     })), { background, color: "rgb(255, 255, 255)" });
   }
-  for (const selector of ["#record-btn", "#save-current-case-btn", "#copy-task-btn", "#more-actions-btn", "#open-console-btn", "#theme-toggle-btn", "#language-btn"]) {
+  for (const selector of ["#record-btn", "#save-current-case-btn", "#copy-task-btn", "#more-actions-btn", "#capture-settings-btn", "#open-console-btn"]) {
     await checkHover(panel, selector);
   }
   await save.click();
@@ -2061,8 +2063,9 @@ test("recording controls use the light theme and expose icon descriptions at eve
   await checkLightSurface(panel, "#more-actions-menu");
   await panel.keyboard.press("Escape");
   await panel.setViewportSize({ width: 360, height: 720 });
-  await checkHover(panel, "#download-doc-compact-btn");
+  await checkHover(panel, "#more-actions-btn");
   await checkHover(panel, ".step-delete-btn");
+  await panel.locator("#more-actions-btn").click();
   await panel.locator("#clear-steps-btn").click();
   await checkHover(panel, ".confirm-cancel");
   await checkHover(panel, ".confirm-submit");
@@ -2134,11 +2137,18 @@ test("recording controls use the light theme and expose icon descriptions at eve
     await panel.screenshot({ path: path.join(process.env.TEMP, "opencode", "light-theme-panel.png") });
   }
 
-  // The header toggle is the one theme control; the settings dialog no longer
-  // duplicates it.
+  // Theme changes in the workbench header or side-panel settings stay in sync.
   const setTheme = async (page, theme) => {
     const current = await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
-    if (current !== theme) await page.locator("#theme-toggle-btn").click();
+    if (current === theme) return;
+    if (await page.locator("#theme-toggle-btn").count()) {
+      await page.locator("#theme-toggle-btn").click();
+    } else {
+      await page.locator("#capture-settings-btn").click();
+      await page.locator("#settings-ui-theme").selectOption(theme);
+      await page.locator(".capture-settings-dialog .confirm-submit").click();
+      await page.locator(".capture-settings-dialog").waitFor({ state: "detached" });
+    }
   };
   const waitForTheme = (page, theme) => page.waitForFunction(value =>
     getComputedStyle(document.documentElement).colorScheme === value, theme);
@@ -2154,20 +2164,14 @@ test("recording controls use the light theme and expose icon descriptions at eve
   await waitForTheme(workbench, "light");
 
   await panel.setViewportSize({ width: 300, height: 720 });
-  const panelTheme = panel.locator("#theme-toggle-btn");
   const workbenchTheme = workbench.locator("#theme-toggle-btn");
-  const moon = await panelTheme.locator("svg").innerHTML();
-  await panelTheme.press("Enter");
+  await setTheme(panel, "dark");
   await waitForTheme(panel, "dark");
   await waitForTheme(workbench, "dark");
-  assert.notEqual(await panelTheme.locator("svg").innerHTML(), moon);
-  assert.equal(await panelTheme.getAttribute("aria-label"),
-    await panel.evaluate(() => RecorderI18n.t("switchToLightTheme")));
   assert.equal(await worker.evaluate(async () => (await chrome.storage.local.get("uiTheme")).uiTheme), "dark");
   await workbenchTheme.click();
   await waitForTheme(panel, "light");
   await waitForTheme(workbench, "light");
-  assert.equal(await panelTheme.locator("svg").innerHTML(), moon);
 });
 
 test("copy-to-AI reads committed steps, reports read failures and stays busy across UI refreshes", async (t) => {
@@ -2509,6 +2513,7 @@ test("clearing steps leaves saved cases intact and waits for an explicit start",
     }), true, `recording toolbar fits at ${width}px`);
   }
 
+  await panel.locator("#more-actions-btn").click();
   await panel.locator("#clear-steps-btn").click();
   await panel.locator(".confirm-dialog").waitFor({ state: "visible" });
   assert.match(await panel.locator("#confirm-message").innerText(), /不会自动保存.*已保存用例不受影响.*不会开始录制/);
@@ -2516,6 +2521,7 @@ test("clearing steps leaves saved cases intact and waits for an explicit start",
   await panel.locator(".confirm-dialog").waitFor({ state: "detached" });
   assert.deepEqual(await readActions(worker), draft);
 
+  await panel.locator("#more-actions-btn").click();
   await panel.locator("#clear-steps-btn").click();
   await panel.locator(".confirm-submit").click();
   await panel.waitForFunction(() =>
@@ -2542,6 +2548,52 @@ test("clearing steps leaves saved cases intact and waits for an explicit start",
   await panel.waitForFunction(() =>
     document.querySelector("#record-btn-label")?.textContent.trim() === "继续录制"
   );
+});
+
+test("assert picker exits across frames on Escape and iframe commit", async t => {
+  const fixture = await startFixtureServer();
+  t.after(() => fixture.close());
+  const extensionPath = path.resolve(__dirname, "..");
+  const context = await chromium.launchPersistentContext("", {
+    channel: "chromium", headless: true,
+    args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`]
+  });
+  t.after(() => context.close());
+  const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker");
+  await worker.evaluate(() => chrome.storage.local.set({ recordingConsentVersion: 3, captureSettings: { screenshots: false } }));
+  const page = await context.newPage();
+  await page.goto(`${fixture.origin}/base`);
+  const tabId = await worker.evaluate(async url => (await chrome.tabs.query({})).find(tab => tab.url === url).id, page.url());
+  const controller = await context.newPage();
+  await controller.goto(`chrome-extension://${worker.url().split("/")[2]}/ui/popup.html`);
+  const send = request => controller.evaluate(message => chrome.runtime.sendMessage(message), request);
+  assert.equal((await send({ action: "toggleRecording", start: true, rootTabId: tabId })).success, true);
+  await waitForActions(worker, actions => actions.length === 1);
+  await page.bringToFront();
+  const frame = page.frameLocator("#formdesign-frame");
+  const target = frame.locator("#frame-drop-target");
+  await target.evaluate(el => el.onclick = () => { el.dataset.clicked = "yes"; });
+  const overlays = [page, frame, page.frameLocator("#cke-editor-frame")].map(root =>
+    root.locator("[data-workflow-assert-picker]"));
+  const waitForOverlays = state => Promise.all(overlays.map(el => el.waitFor({ state, timeout: 5000 })));
+  async function activate() {
+    assert.equal((await send({ action: "toggleAssertPicker", tabId, active: true })).success, true);
+    await waitForOverlays("attached");
+  }
+  await activate();
+  await page.keyboard.press("Escape");
+  await waitForOverlays("detached");
+  await target.click();
+  assert.equal(await target.getAttribute("data-clicked"), "yes");
+  await activate();
+  await page.locator("#noop-action").click();
+  await target.click();
+  await waitForOverlays("detached");
+  await waitForActions(worker, actions => actions.some(action => action.type === "assert"));
+  assert.equal((await send({ action: "toggleRecording", start: false, rootTabId: tabId })).success, true);
+  const assertions = (await readActions(worker)).filter(action => action.type === "assert");
+  assert.equal(assertions.length, 1);
+  assert.equal(assertions[0].target.id, "frame-drop-target");
 });
 
 test("input recording ignores unchanged fields and editor fillers while preserving a real clear", async t => {
@@ -2709,6 +2761,12 @@ test("stopping releases the debugger before slow saves and preserves final ifram
   await panel.waitForFunction(() => document.querySelector("#record-btn").getAttribute("aria-label") === "停止录制");
   await worker.evaluate(() => {
     const putBlob = RecorderMediaStore.putBlob.bind(RecorderMediaStore);
+    globalThis.lastStopFrameAt = 0;
+    chrome.debugger.onEvent.addListener((_target, method, params) => {
+      if (method === "Page.screencastFrame") {
+        globalThis.lastStopFrameAt = params.metadata?.timestamp * 1000 || Date.now();
+      }
+    });
     const gate = new Promise(resolve => { globalThis.releaseStopSaves = resolve; });
     globalThis.heldStopSaves = 0;
     RecorderMediaStore.putBlob = async (key, blob) => {
@@ -2722,8 +2780,24 @@ test("stopping releases the debugger before slow saves and preserves final ifram
     };
   });
   await page.bringToFront();
-  await page.locator("#query").fill("final top input");
-  await page.frameLocator("#cke-editor-frame").locator("body").fill("final iframe input");
+  const fillAndPaint = async (field, value) => {
+    await field.fill(value);
+    const afterInput = Date.now();
+    // Exercise stop with real result frames already available to persist.
+    // A backgrounded tab may produce no paint after a final keystroke.
+    await page.evaluate(() => new Promise(resolve => {
+      let count = 0;
+      function paint() {
+        document.body.style.backgroundColor = `rgb(245, 245, ${240 + count})`;
+        if (++count < 8) requestAnimationFrame(paint);
+        else resolve();
+      }
+      requestAnimationFrame(paint);
+    }));
+    await waitForCondition(() => worker.evaluate(at => globalThis.lastStopFrameAt >= at, afterInput), "result frame after input");
+  };
+  await fillAndPaint(page.locator("#query"), "final top input");
+  await fillAndPaint(page.frameLocator("#cke-editor-frame").locator("body"), "final iframe input");
   await panel.locator("#record-btn").click();
   await panel.waitForFunction(() => document.querySelector("#record-btn").title === "正在停止…");
   assert.equal(await panel.locator("#record-btn").isDisabled(), true);
@@ -2750,7 +2824,8 @@ test("stopping releases the debugger before slow saves and preserves final ifram
     document.querySelector("#record-btn").getAttribute("aria-label") === "继续录制");
   const saved = await readActions(worker);
   for (const value of ["final top input", "final iframe input"]) {
-    assert.equal(saved.find(action => action.value === value).screenshotStatus, "captured");
+    const action = saved.find(action => action.value === value);
+    assert.equal(action.screenshotStatus, "captured", `${value}: ${action.screenshotError || ""}`);
   }
   assert.equal(await worker.evaluate(async () => (await chrome.storage.local.get("recordingDebugTimeline")).recordingDebugTimeline), undefined);
   await panel.locator("#record-btn").click();
@@ -2850,6 +2925,77 @@ test("screenshot queues let a ready child finish while its parent is still loadi
   const capture = await worker.evaluate(async () => (await chrome.storage.local.get("screenshotCaptureState")).screenshotCaptureState);
   assert.equal(capture.pendingCount, 0);
   assert.equal(capture.busy, false);
+});
+
+test("consecutive clicks keep their own result frames while capture is still waiting", async t => {
+  const fixture = await startFixtureServer();
+  t.after(() => fixture.close());
+  const extensionPath = path.resolve(__dirname, "..");
+  const context = await chromium.launchPersistentContext("", {
+    channel: "chromium", headless: true, reducedMotion: "reduce",
+    args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`]
+  });
+  t.after(() => context.close());
+  const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker");
+  const page = await context.newPage();
+  await page.goto(`${fixture.origin}/base`);
+  await page.evaluate(() => {
+    document.body.innerHTML = `<button id="red">First result</button><button id="blue">Second result</button>`;
+    for (const id of ["red", "blue"]) {
+      document.getElementById(id).onclick = () => {
+        document.body.style.background = id;
+        document.body.dataset.result = id;
+      };
+    }
+  });
+  const rootTabId = await worker.evaluate(async url => (await chrome.tabs.query({})).find(tab => tab.url === url).id, page.url());
+  const controller = await context.newPage();
+  await controller.goto(`chrome-extension://${new URL(worker.url()).host}/ui/popup.html`);
+  assert.equal((await controller.evaluate(rootTabId => chrome.runtime.sendMessage({
+    action: "toggleRecording", start: true, rootTabId
+  }), rootTabId)).success, true);
+  await controller.close();
+  await page.bringToFront();
+  await waitForActions(worker, steps => steps[0]?.screenshotKey);
+
+  await worker.evaluate(tabId => {
+    globalThis.readSample = async blob => {
+      const bitmap = await createImageBitmap(blob);
+      const canvas = new OffscreenCanvas(1, 1);
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(bitmap, Math.floor(bitmap.width / 2), Math.floor(bitmap.height / 2), 1, 1, 0, 0, 1, 1);
+      bitmap.close();
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    };
+    chrome.debugger.onEvent.addListener(async (target, method, params) => {
+      if (target.tabId !== tabId || method !== "Page.screencastFrame" || globalThis.redFrameSeen) return;
+      const frame = new Blob([Uint8Array.from(atob(params.data), byte => byte.charCodeAt(0))], { type: "image/jpeg" });
+      const [red, , blue] = await readSample(frame);
+      if (red > 200 && blue < 30) globalThis.redFrameSeen = true;
+    });
+    const send = chrome.tabs.sendMessage.bind(chrome.tabs);
+    chrome.tabs.sendMessage = (target, message, ...rest) => {
+      if (target === tabId && message.action === "waitForPageStable" && !globalThis.firstCaptureWaiting) {
+        globalThis.firstCaptureWaiting = true;
+        return new Promise(resolve => { globalThis.releaseFirstCapture = resolve; });
+      }
+      return send(target, message, ...rest);
+    };
+  }, rootTabId);
+  await page.locator("#red").click();
+  await waitForCondition(() => worker.evaluate(() => globalThis.firstCaptureWaiting), "first capture to be waiting");
+  await worker.evaluate(tabId => chrome.tabs.sendMessage(tabId, { action: "primeScreencastFrame" }, { frameId: 0 }), rootTabId);
+  await waitForCondition(() => worker.evaluate(() => globalThis.redFrameSeen), "the first result to reach the frame cache");
+  await page.locator("#blue").click();
+  const steps = await waitForActions(worker, actions => actions.length === 3 && actions.slice(1).every(action => action.screenshotKey));
+  const pixels = await worker.evaluate(async keys =>
+    Promise.all(keys.map(async key => readSample(await RecorderMediaStore.getBlob(key)))), [
+    steps[1].screenshotKey, steps[2].screenshotBeforeKey, steps[2].screenshotKey
+  ]);
+  assert.ok(pixels[0][0] > 200 && pixels[0][2] < 30, "first after-frame is red");
+  assert.ok(pixels[1][0] > 200 && pixels[1][2] < 30, "second before-frame is red");
+  assert.ok(pixels[2][2] > 200 && pixels[2][0] < 30, "second after-frame is blue");
+  await worker.evaluate(() => globalThis.releaseFirstCapture({ stable: true }));
 });
 
 test("records only the session-opening page navigation", async (t) => {
@@ -3195,7 +3341,7 @@ test("records only the session-opening page navigation", async (t) => {
   assert.equal(await popup.locator(".app-footer").count(), 0);
   assert.equal(await popup.locator(".case-actionbar").isVisible(), true);
   assert.equal(await popup.locator("#save-current-case-btn").isVisible(), true);
-  assert.equal(await popup.locator("#download-doc-compact-btn").isVisible(), true);
+  assert.equal(await popup.locator("#more-actions-btn").isVisible(), true);
   assert.ok(await popup.locator(".case-actionbar").evaluate(element =>
     element.getBoundingClientRect().top < document.querySelector(".steps-section-head").getBoundingClientRect().top
   ));
@@ -3216,17 +3362,17 @@ test("records only the session-opening page navigation", async (t) => {
   const defaultPanelOptions = await serviceWorker.evaluate(() => chrome.sidePanel.getOptions({}));
   assert.equal(defaultPanelOptions.enabled, false);
   assert.equal(await popup.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
-  const languageButton = popup.locator("#language-btn");
-  assert.equal((await languageButton.innerText()).trim(), "EN");
-  await languageButton.click();
+  await popup.locator("#capture-settings-btn").click();
+  await popup.locator("#settings-ui-language").selectOption("en");
+  await popup.locator(".capture-settings-dialog .confirm-submit").click();
   await popup.waitForFunction(() => document.documentElement.lang === "en");
-  assert.equal((await popup.locator("#language-btn").innerText()).trim(), "中");
   assert.equal((await popup.locator("#save-current-case-btn").innerText()).trim(), "Save case");
   const languagePreference = await serviceWorker.evaluate(async () => chrome.storage.local.get("uiLanguage"));
   assert.equal(languagePreference.uiLanguage, "en");
-  await popup.locator("#language-btn").click();
+  await popup.locator("#capture-settings-btn").click();
+  await popup.locator("#settings-ui-language").selectOption("zh_CN");
+  await popup.locator(".capture-settings-dialog .confirm-submit").click();
   await popup.waitForFunction(() => document.documentElement.lang === "zh-CN");
-  assert.equal((await popup.locator("#language-btn").innerText()).trim(), "EN");
   assert.equal((await popup.locator("#save-current-case-btn").innerText()).trim(), "保存用例");
   assert.equal(await popup.locator("#settings-btn").count(), 0);
   assert.equal(await popup.locator("#capture-mode-select").count(), 0);
@@ -3292,9 +3438,10 @@ test("records only the session-opening page navigation", async (t) => {
   await popup.keyboard.press("Escape");
   await imagePreview.waitFor({ state: "detached" });
 
-  const exportButton = popup.locator("#download-doc-compact-btn");
-  assert.equal(await exportButton.getAttribute("aria-label"), "下载录制结果");
-  await popup.waitForFunction(() => !document.querySelector("#download-doc-compact-btn")?.disabled);
+  await popup.locator("#more-actions-btn").click();
+  const exportButton = popup.locator("#download-doc-btn");
+  assert.equal((await exportButton.innerText()).trim(), "下载录制结果");
+  await popup.waitForFunction(() => !document.querySelector("#download-doc-btn")?.disabled);
   const packagePromise = popup.waitForEvent("download");
   await exportButton.click();
   await popup.locator(".prompt-text-dialog input[type=text]").fill("采购审批:2026");
@@ -3512,8 +3659,9 @@ test("records only the session-opening page navigation", async (t) => {
     .some(item => item.name === "登录准备" && item.actions[0].id === "current-draft-step"));
   assert.equal((await popup.locator("#record-btn-label").innerText()).trim(), "继续录制");
   assert.equal(await popup.locator("#restart-record-btn").count(), 0);
-  // Clearing is the quiet control beside the step list: always present, so it is
-  // reachable at every panel width.
+  // Clearing lives in the header overflow menu so it stays out of the step
+  // list header while remaining reachable at every panel width.
+  await popup.locator("#more-actions-btn").click();
   assert.equal((await popup.locator("#clear-steps-btn").innerText()).trim(), "清空步骤");
   assert.equal(await popup.locator("#clear-steps-btn").isVisible(), true);
   await popup.locator("#clear-steps-btn").click();
@@ -3605,6 +3753,7 @@ test("records only the session-opening page navigation", async (t) => {
   await popup.waitForFunction(() => document.querySelector("#record-btn-label")?.textContent.trim() === "继续录制");
 
   const casesBeforeClear = await readCases(serviceWorker);
+  await popup.locator("#more-actions-btn").click();
   await popup.locator("#clear-steps-btn").click();
   await popup.locator(".confirm-dialog").waitFor({ state: "visible" });
   await popup.locator(".confirm-submit").click();
@@ -3707,9 +3856,9 @@ test("records only the session-opening page navigation", async (t) => {
   const burstActions = burstState.filter(action => action.target?.id?.startsWith("burst-action-"));
   assert.equal(burstActions.length, 3);
   assert.equal(
-    burstActions.every(action => action.screenshotKey),
+    burstActions.every(action => action.screenshotKey || action.screenshotErrorReason === "nextAction"),
     true,
-    JSON.stringify(burstActions.map(action => ({ id: action.target?.id, screenshotKey: action.screenshotKey, screenshotSource: action.screenshotSource })))
+    JSON.stringify(burstActions.map(action => ({ id: action.target?.id, screenshotKey: action.screenshotKey, reason: action.screenshotErrorReason })))
   );
   // The click that opened the child page records that fact in its own field, so
   // it survives a re-capture of the step, and its card says the frame was never
@@ -4033,6 +4182,61 @@ test("recording debug export explains filtered backgrounds and valid custom cont
   await panel.screenshot({ path: path.join(extensionPath, ".local", "recording-debug-settings.png") });
   await panel.locator("#clear-recording-debug").click();
   assert.equal((await getLog()).log.events.length, 0);
+});
+
+test("an icon-only button with an ARIA label records a CSS-only sidebar close", async t => {
+  const fixture = await startFixtureServer();
+  t.after(() => fixture.close());
+  const extensionPath = path.resolve(__dirname, "..");
+  const context = await chromium.launchPersistentContext("", {
+    channel: "chromium", headless: true,
+    args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`]
+  });
+  t.after(() => context.close());
+  const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker");
+  await worker.evaluate(() => chrome.storage.local.set({ captureSettings: { screenshots: false } }));
+  const page = await context.newPage();
+  await page.goto(`${fixture.origin}/base`);
+  await page.evaluate(() => {
+    document.body.innerHTML = `<style>
+      #drawer { position: fixed; left: 0; width: 200px; background: white; }
+      #drawer.closed { transform: translateX(-100%); }
+      #drawer button { width: 48px; height: 36px; display: grid; place-items: center; }
+      #drawer i { display: block; width: 18px; height: 18px; }
+      #drawer i::before { content: '×'; }
+    </style><aside id="drawer"><button data-v-92f07890="" type="button" aria-label="关闭侧边栏"><i data-v-92f07890="" class="iconfont ai-icon-shanchu2" aria-hidden="true"></i></button></aside>`;
+    const drawer = document.getElementById("drawer");
+    drawer.querySelector("button").addEventListener("click", () => drawer.classList.add("closed"));
+  });
+  const rootTabId = await worker.evaluate(async url => (await chrome.tabs.query({})).find(tab => tab.url === url).id, page.url());
+  const panel = await context.newPage();
+  await panel.goto(`chrome-extension://${new URL(worker.url()).host}/ui/popup.html`);
+  const toggle = start => panel.evaluate(request => chrome.runtime.sendMessage(request), { action: "toggleRecording", start, rootTabId });
+  assert.equal((await toggle(true)).success, true);
+  await page.bringToFront();
+  const drawer = page.locator("#drawer");
+  const button = drawer.getByRole("button", { name: "关闭侧边栏" });
+  const icon = button.locator("i");
+  const readClicks = async () => (await readActions(worker)).filter(action => action.type === "click");
+  const reopen = () => drawer.evaluate(element => element.classList.remove("closed"));
+
+  await icon.evaluate(element => element.click());
+  assert.equal(await drawer.evaluate(element => element.classList.contains("closed")), true);
+  await reopen();
+  await icon.click();
+  assert.equal(await drawer.evaluate(element => element.classList.contains("closed")), true);
+  await waitForCondition(async () => (await readClicks()).length === 1, "clicking the close icon to record the named button", 5000);
+
+  await reopen();
+  await button.click({ position: { x: 3, y: 3 } });
+  await waitForCondition(async () => (await readClicks()).length === 2, "clicking the button padding to record the same control", 5000);
+  const clicks = await readClicks();
+  assert.deepEqual(clicks.map(action => [action.target.tagName, action.target.accessibleName]), [
+    ["button", "关闭侧边栏"], ["button", "关闭侧边栏"]
+  ]);
+  assert.equal(clicks[0].hitTarget.tagName, "i");
+  assert.equal(clicks[1].hitTarget, undefined);
+  assert.equal((await toggle(false)).success, true);
 });
 
 test("unannotated JS close controls record their effect while inert and synthetic clicks stay filtered", async (t) => {
@@ -4368,7 +4572,8 @@ test("a recording can be configured to save no screenshots at all", async (t) =>
 
   // Export is still a usable document, just without a screenshots folder.
   const pending = panel.waitForEvent("download");
-  await panel.locator("#download-doc-compact-btn").click();
+  await panel.locator("#more-actions-btn").click();
+  await panel.locator("#download-doc-btn").click();
   await panel.locator(".prompt-text-dialog input[type=text]").fill("无截图用例");
   await panel.locator(".prompt-text-dialog .confirm-submit").click();
   const archive = await pending;
@@ -4631,11 +4836,13 @@ test("offscreen screenshots release object URLs and reload when revisited", asyn
     const bytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6XcAAAAASUVORK5CYII="), c => c.charCodeAt(0));
     await RecorderMediaStore.putBlob("memory-test-shot", new Blob([bytes], { type: "image/png" }));
   });
-  await writeActions(worker, Array.from({ length: 80 }, (_, index) => ({
+  const actions = Array.from({ length: 80 }, (_, index) => ({
     id: `memory-${index}`, type: "click", timestamp: index + 1, pageName: "page1",
     target: { tagName: "button", accessibleName: `Step ${index + 1}` },
     screenshotBeforeKey: "memory-test-shot", screenshotKey: "memory-test-shot"
-  })));
+  }));
+  await writeActions(worker, actions);
+  await writeCases(worker, [{ id: "scroll-up-case", name: "Scroll up case", createdAt: 1, actions, pages: [] }]);
   await page.waitForFunction(() => document.querySelectorAll(".step-card").length === 80);
   const first = page.locator(".step-card").first();
   await first.scrollIntoViewIfNeeded();
@@ -4646,12 +4853,43 @@ test("offscreen screenshots release object URLs and reload when revisited", asyn
   }
   await page.waitForFunction(() => !document.querySelector(".step-card:first-child img.step-screenshot"));
   assert.ok(await page.evaluate(() => liveImageUrls.size < 40), "only nearby thumbnails retain object URLs");
+  // Scrolling up slightly from the very bottom must not snap back down when
+  // previously unloaded thumbnails above reload into view (both panel & console preview).
+  const bottomTop = await page.locator("#steps-container").evaluate(el => {
+    el.scrollTop = el.scrollHeight;
+    return el.scrollTop;
+  });
+  for (let step = 1; step <= 4; step++) {
+    const targetTop = Math.max(0, bottomTop - step * 90);
+    await page.locator("#steps-container").evaluate((el, y) => { el.scrollTop = y; }, targetTop);
+    await page.waitForTimeout(120);
+    const actualTop = await page.locator("#steps-container").evaluate(el => el.scrollTop);
+    assert.ok(actualTop <= targetTop + 2, `panel scrolling up from bottom must stay at ${targetTop}, got ${actualTop}`);
+  }
   await first.scrollIntoViewIfNeeded();
   await first.locator("img.step-screenshot").first().waitFor();
   await page.waitForFunction(() => !document.querySelector(".step-card:last-child img.step-screenshot"));
   await first.locator(".step-media").first().click();
   await page.locator(".image-preview-close").click();
   assert.ok(await page.evaluate(() => liveImageUrls.size < 40));
+
+  const consolePage = await context.newPage();
+  await consolePage.setViewportSize({ width: 1000, height: 720 });
+  await consolePage.goto(`chrome-extension://${worker.url().split("/")[2]}/ui/console.html?caseId=scroll-up-case`);
+  await consolePage.waitForFunction(() => document.querySelectorAll("#preview-steps-container .step-card").length === 80);
+  await consolePage.locator("#preview-steps-container .step-card").last().scrollIntoViewIfNeeded();
+  await consolePage.locator("#preview-steps-container .step-card").last().locator("img.step-screenshot").first().waitFor();
+  const previewBottom = await consolePage.locator("#preview-steps-container").evaluate(el => {
+    el.scrollTop = el.scrollHeight;
+    return el.scrollTop;
+  });
+  for (let step = 1; step <= 4; step++) {
+    const targetTop = Math.max(0, previewBottom - step * 90);
+    await consolePage.locator("#preview-steps-container").evaluate((el, y) => { el.scrollTop = y; }, targetTop);
+    await consolePage.waitForTimeout(120);
+    const actualTop = await consolePage.locator("#preview-steps-container").evaluate(el => el.scrollTop);
+    assert.ok(actualTop <= targetTop + 2, `console preview scrolling up from bottom must stay at ${targetTop}, got ${actualTop}`);
+  }
 });
 
 test("large recordings bound DOM and thumbnail size while keeping target overlays and selection correct", async (t) => {
@@ -4864,5 +5102,124 @@ test("media upgrade preserves originals and high-DPI highlights survive export a
     await RecorderMediaStore.deleteBlob("migration-original");
     return !!await RecorderMediaStore.getThumbnail("migration-original");
   }), false, "deleting the original must delete its thumbnail in the same transaction");
+  assert.deepEqual(errors, []);
+});
+
+test("side panel supports dragging steps to reorder while keeping read-only preview non-draggable", async (t) => {
+  const extensionPath = path.resolve(__dirname, "..");
+  const context = await chromium.launchPersistentContext("", {
+    channel: "chromium", headless: true, reducedMotion: "reduce",
+    args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`]
+  });
+  t.after(() => context.close());
+  const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker");
+  const base = `chrome-extension://${worker.url().split("/")[2]}/ui/`;
+  const actions = [
+    { id: "drag-1", type: "click", pageName: "page1", title: "Page A", url: "https://example.test/a", timestamp: 1,
+      screenshotSkippedReason: "capture-disabled", target: { tagName: "button", text: "First step" } },
+    { id: "drag-2", type: "click", pageName: "page1", title: "Page A", url: "https://example.test/a", timestamp: 2,
+      screenshotSkippedReason: "capture-disabled", target: { tagName: "button", text: "Second step" } },
+    { id: "drag-3", type: "click", pageName: "page2", title: "Page B", url: "https://example.test/b", timestamp: 3,
+      screenshotSkippedReason: "capture-disabled", target: { tagName: "button", text: "Third step" } },
+    { id: "drag-4", type: "click", pageName: "page2", title: "Page B", url: "https://example.test/b", timestamp: 4,
+      screenshotSkippedReason: "capture-disabled", target: { tagName: "button", text: "Fourth step" } }
+  ];
+  await writeActions(worker, actions, { activeCaseId: "drag-case" });
+  await writeCases(worker, [{ id: "drag-case", name: "Drag case", createdAt: 1, actions, pages: [] }]);
+
+  const panel = await context.newPage();
+  const errors = [];
+  panel.on("pageerror", error => errors.push(error.message));
+  await panel.setViewportSize({ width: 380, height: 760 });
+  await panel.goto(`${base}popup.html`);
+  await panel.waitForFunction(() => document.querySelectorAll("#steps-container .step-card").length === 4);
+
+  const cards = panel.locator("#steps-container .step-card");
+  assert.equal(await cards.first().getAttribute("draggable"), "true");
+
+  // Dragging step 2 onto the upper half of step 1's own row (below the page
+  // heading) must already place step 2 before step 1 without dragging above the
+  // page heading.
+  const firstDesc = cards.nth(0).locator(".step-description");
+  const firstDescBox = await firstDesc.boundingBox();
+  await cards.nth(1).locator(".step-description").dragTo(firstDesc, {
+    targetPosition: { x: 20, y: Math.max(1, Math.floor(firstDescBox.height * 0.25)) }
+  });
+  await waitForCondition(async () => {
+    const ids = (await readActions(worker)).map(item => item.id);
+    return ids.join(",") === "drag-2,drag-1,drag-3,drag-4";
+  }, "dragging step 2 onto step 1 row moves it to first");
+
+  // Drag step 2 back below step 1 (now drag-1) -> restore [drag-1, drag-2, drag-3, drag-4].
+  const secondDesc = cards.nth(1).locator(".step-description");
+  const secondDescBox = await secondDesc.boundingBox();
+  await cards.nth(0).locator(".step-description").dragTo(secondDesc, {
+    targetPosition: { x: 20, y: Math.floor(secondDescBox.height * 0.85) }
+  });
+  await waitForCondition(async () => {
+    const ids = (await readActions(worker)).map(item => item.id);
+    return ids.join(",") === "drag-1,drag-2,drag-3,drag-4";
+  }, "dragging step 1 under a heading back after step 2");
+
+  // Drag step 4 above step 1 -> [drag-4, drag-1, drag-2, drag-3].
+  const card4 = cards.nth(3);
+  const card1 = cards.nth(0);
+  const box1 = await card1.boundingBox();
+  await card4.locator(".step-description").dragTo(card1, {
+    targetPosition: { x: 80, y: Math.max(2, Math.floor(box1.height * 0.2)) }
+  });
+  await waitForCondition(async () => {
+    const ids = (await readActions(worker)).map(item => item.id);
+    return ids.join(",") === "drag-4,drag-1,drag-2,drag-3";
+  }, "dragging step 4 before step 1");
+  assert.equal(await worker.evaluate(async () => (await chrome.storage.local.get("activeCaseId")).activeCaseId), null);
+
+  // Drag step 1 ("drag-4") below step 3 ("drag-2") -> [drag-1, drag-2, drag-4, drag-3].
+  const updatedFirst = cards.nth(0);
+  const updatedThird = cards.nth(2);
+  const box3 = await updatedThird.boundingBox();
+  await updatedFirst.locator(".step-description").dragTo(updatedThird, {
+    targetPosition: { x: 80, y: Math.floor(box3.height * 0.85) }
+  });
+  await waitForCondition(async () => {
+    const ids = (await readActions(worker)).map(item => item.id);
+    return ids.join(",") === "drag-1,drag-2,drag-4,drag-3";
+  }, "dragging first step after third step");
+
+  // Collapse the first page segment (drag-1, drag-2) and drop drag-3 after it -> [drag-1, drag-2, drag-3, drag-4].
+  await panel.locator("#steps-container .step-page-toggle").first().click();
+  await panel.waitForFunction(() => document.querySelectorAll("#steps-container .step-card").length === 3);
+  const collapsedCard = cards.nth(0);
+  const collapsedBox = await collapsedCard.boundingBox();
+  await cards.nth(2).locator(".step-description").dragTo(collapsedCard, {
+    targetPosition: { x: 80, y: Math.floor(collapsedBox.height * 0.85) }
+  });
+  await waitForCondition(async () => {
+    const ids = (await readActions(worker)).map(item => item.id);
+    return ids.join(",") === "drag-1,drag-2,drag-3,drag-4";
+  }, "dropping below a collapsed page places step after the collapsed segment");
+
+  // All toast notifications (info & error) expose a manual close button.
+  await panel.evaluate(() => {
+    window.RecorderDialogs.notify("Manual dismiss info", { timeoutMs: 30000 });
+    window.RecorderDialogs.reportError("Manual dismiss error");
+  });
+  const infoToast = panel.locator(".recorder-toast:not(.danger)").filter({ hasText: "Manual dismiss info" });
+  const errorToast = panel.locator(".recorder-toast.danger").filter({ hasText: "Manual dismiss error" });
+  await infoToast.waitFor({ state: "visible" });
+  await errorToast.waitFor({ state: "visible" });
+  await infoToast.locator(".recorder-toast-close").click();
+  await infoToast.waitFor({ state: "detached" });
+  await errorToast.locator(".recorder-toast-close").click();
+  await errorToast.waitFor({ state: "detached" });
+  assert.equal(await panel.locator(".recorder-toast-stack").count(), 0);
+
+  // Read-only console preview must not enable step drag reordering.
+  const preview = await context.newPage();
+  preview.on("pageerror", error => errors.push(error.message));
+  await preview.goto(`${base}console.html?caseId=drag-case`);
+  await preview.waitForFunction(() => document.querySelectorAll("#preview-steps-container .step-card").length === 4);
+  assert.equal(await preview.locator("#preview-steps-container .step-card").first().evaluate(el => el.draggable), false);
+
   assert.deepEqual(errors, []);
 });

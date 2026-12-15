@@ -195,3 +195,27 @@ test("date inputs commit their picked value as a type step", () => {
   assert.equal(h.actions[0].type, "type");
   assert.equal(h.actions[0].value, "2026-11-04");
 });
+
+test("file inputs record selected file metadata on trusted change only", () => {
+  const h = harness();
+  const fileInput = h.field("", false, { type: "file" });
+  fileInput.files = [
+    { name: "contract.pdf", size: 131072, type: "application/pdf" },
+    { name: "photo.png", size: 2048, type: "image/png" }
+  ];
+  h.recorder.handleChange({ target: fileInput, isTrusted: false });
+  assert.equal(h.actions.length, 0);
+
+  h.recorder.handleChange({ target: fileInput, isTrusted: true });
+  assert.equal(h.actions.length, 1);
+  assert.equal(h.actions[0].type, "upload");
+  assert.deepEqual(JSON.parse(JSON.stringify(h.actions[0].files)), [
+    { name: "contract.pdf", size: 131072, type: "application/pdf" },
+    { name: "photo.png", size: 2048, type: "image/png" }
+  ]);
+
+  fileInput.files = [];
+  h.recorder.handleChange({ target: fileInput, isTrusted: true });
+  assert.equal(h.actions.length, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(h.actions[1].files)), []);
+});

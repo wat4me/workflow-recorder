@@ -50,7 +50,7 @@ function contentHarness() {
     },
     WorkflowRecorderProtocol: { MESSAGE: Object.fromEntries(
       ["pingRecorder", "startRecording", "stopRecording", "logAction"].map(name => [name, name])) },
-    RecorderTargeting: { getEditableTarget: target => target === field ? field : null,
+    RecorderTargeting: { getInteractableTarget: target => target, getEditableTarget: target => target === field ? field : null,
       getEditableValue: target => target.value },
     RecorderPageStability: { create: () => ({ start: noop, stop: noop }) },
     RecorderPageFit: { create: () => ({}) },
@@ -429,4 +429,16 @@ test("IME composition keys are not recorded as workflow steps", () => {
   assert.equal(h.sent.length, 1);
   assert.equal(h.sent[0].payload.type, "pressKey");
   assert.equal(h.sent[0].payload.key, "Enter");
+});
+
+test("scripted keys are ignored and holding the hover shortcut records it once", () => {
+  const h = contentHarness();
+  h.message("startRecording");
+  const event = { target: h.keyTarget, preventDefault() {}, stopPropagation() {} };
+  for (const key of ["Enter", "Tab", "Escape", "h"]) h.key({ ...event, key, altKey: key === "h", isTrusted: false });
+  assert.equal(h.sent.length, 0);
+  h.key({ ...event, key: "h", altKey: true, isTrusted: true });
+  h.key({ ...event, key: "h", altKey: true, isTrusted: true, repeat: true });
+  h.key({ ...event, key: "Tab", isTrusted: true, repeat: true });
+  assert.deepEqual(h.sent.map(item => item.payload.type), ["hover", "pressKey"]);
 });

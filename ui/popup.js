@@ -11,19 +11,24 @@ const { MESSAGE } = globalThis.WorkflowRecorderProtocol;
 document.addEventListener("DOMContentLoaded", async () => {
   await window.RecorderI18n.ready;
   window.RecorderI18n.applyI18n();
-  window.RecorderI18n.bindLanguageToggle(document.getElementById("language-btn"));
 
   const elements = {
     recordBtn: document.getElementById("record-btn"),
     recordBtnLabel: document.getElementById("record-btn-label"),
+    assertPickBtn: document.getElementById("assert-pick-btn"),
     manualScreenshotBtn: document.getElementById("manual-screenshot-btn"),
-    downloadDocCompactBtn: document.getElementById("download-doc-compact-btn"),
     clearStepsBtn: document.getElementById("clear-steps-btn"),
     captureSettingsBtn: document.getElementById("capture-settings-btn"),
     downloadDocBtn: document.getElementById("download-doc-btn"),
+    cleanRedundantStepsBtn: document.getElementById("clean-redundant-steps-btn"),
+    insertPointBanner: document.getElementById("insert-point-banner"),
+    insertPointText: document.getElementById("insert-point-text"),
+    clearInsertPointBtn: document.getElementById("clear-insert-point-btn"),
     moreActionsBtn: document.getElementById("more-actions-btn"),
     moreActionsMenu: document.getElementById("more-actions-menu"),
     copyTaskBtn: document.getElementById("copy-task-btn"),
+    copyTaskMenuBtn: document.getElementById("copy-task-menu-btn"),
+    copyTaskMenu: document.getElementById("copy-task-menu"),
     saveCurrentCaseBtn: document.getElementById("save-current-case-btn"),
     intentBtn: document.getElementById("intent-btn"),
     intentSummary: document.getElementById("intent-summary"),
@@ -36,19 +41,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   };
 
   const openConsoleBtn = document.getElementById("open-console-btn");
-  const compactLayout = matchMedia("(max-width: 560px)");
 
   function updateToolbarLayout() {
-    if (compactLayout.matches) {
-      elements.moreActionsMenu.hidden = true;
-      elements.moreActionsBtn.setAttribute("aria-expanded", "false");
-    }
-    for (const button of [elements.manualScreenshotBtn, elements.downloadDocCompactBtn]) {
-      button.classList.add("icon-only");
+    for (const button of [elements.assertPickBtn, elements.manualScreenshotBtn]) {
+      button?.classList.add("icon-only");
     }
   }
-
-  compactLayout.addEventListener("change", updateToolbarLayout);
 
   let layoutTabId = null;
   let layoutWindowId = null;
@@ -179,7 +177,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   window.addEventListener("unload", () => {
     disposed = true;
     clearTimeout(layoutReconnectTimer);
-    compactLayout.removeEventListener("change", updateToolbarLayout);
     document.removeEventListener("visibilitychange", resumePanelContext);
     window.removeEventListener("focus", resumePanelContext);
     stepView.dispose();

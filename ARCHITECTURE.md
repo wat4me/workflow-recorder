@@ -48,11 +48,11 @@ to be the same shape the capture pipeline later writes, and passing that through
 4. The Service Worker serializes action writes through the action queue
    (`queue.js`). Child-tab registration uses a separate queue so a fast-loading
    child page does not wait behind the parent click's 1.2s validation.
-5. When an action arrives, its current cached frame is retained as
-   `screenshotBeforeKey`. The screenshot job then waits for page stability and
-   stores the resulting frame as `screenshotKey`. Both keys belong to the same
-   step, so the UI and export can present the change as **before → after** without
-   doubling the workflow's step count.
+5. When an action arrives, the worker selects the newest cached frame before the
+   action started for `screenshotBeforeKey`. The screenshot job waits for page
+   stability and only considers result frames from the end of this action up to
+   the start of the next action on the same tab. If that interval has no frame,
+   the result records why it is missing. Both frames belong to the same step.
 6. The UI observes storage/message updates and renders the current workflow.
 
 Only a fresh recording's root page produces a lifecycle step. Later document

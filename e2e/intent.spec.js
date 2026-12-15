@@ -421,7 +421,7 @@ test("a fully annotated recording can still be split from the header", async t =
   assert.deepEqual(stored.steps.map(step => [step.start, step.end, step.title]), [[1, 5, "登录"]]);
   // The group contains the recorded actions in its saved range.
   const firstGroup = page.locator(".step-intent-group").first();
-  await firstGroup.waitFor();
+  await page.waitForFunction(() => document.querySelector(".step-intent-group")?.querySelectorAll(".step-index").length === 5);
   assert.deepEqual(await firstGroup.locator(".step-index").allTextContents(), ["1", "2", "3", "4", "5"]);
 
   // The next header is the ordinary blank 6-12 range; set it to 6-11.
@@ -601,18 +601,66 @@ async function seedSelectionCase(t, name) {
   return { context, worker, extensionId, panel, caseId: saved.case.id };
 }
 
+test("a one-time gap choice leaves the next selection asking again", async t => {
+  const { worker, panel } = await seedSelectionCase(t, "单次补齐用例");
+  await panel.setViewportSize({ width: 320, height: 350 });
+  const checkbox = number => panel.locator(`#steps-container [data-step-index="${number - 1}"] .step-select-checkbox`);
+  const prompt = panel.getByRole("alertdialog", { name: "补齐中间步骤？" });
+  const savedPreference = () => worker.evaluate(async () =>
+    (await chrome.storage.local.get("stepSelectionGapPreference")).stepSelectionGapPreference);
+  const choose = async label => {
+    await prompt.getByRole("radio", { name: label, exact: true }).check();
+    await prompt.getByRole("button", { name: "确认", exact: true }).click();
+    await prompt.waitFor({ state: "detached" });
+  };
+
+  await checkbox(1).check();
+  await checkbox(4).check();
+  await prompt.waitFor();
+  assert.equal(await prompt.getByRole("radio").count(), 4);
+  await choose("本次不补齐");
+  assert.equal(await checkbox(1).isChecked(), true);
+  assert.equal(await checkbox(4).isChecked(), true);
+  assert.equal(await checkbox(2).isChecked(), false);
+  assert.equal(await checkbox(3).isChecked(), false);
+  assert.equal(await savedPreference(), undefined);
+
+  await checkbox(4).uncheck();
+  await checkbox(4).check();
+  await choose("本次自动补齐");
+  await panel.waitForFunction(() => [1, 2].every(index =>
+    document.querySelector(`#steps-container [data-step-index="${index}"] .step-select-checkbox`).checked));
+  assert.equal(await savedPreference(), undefined);
+
+  for (const number of [1, 2, 3, 4]) await checkbox(number).uncheck();
+  await checkbox(1).check();
+  await checkbox(4).check();
+  await prompt.waitFor();
+  await panel.keyboard.press("Escape");
+});
+
 test("the side panel annotates the checked steps, asking before it replaces an annotation", async t => {
   const { worker, panel } = await seedSelectionCase(t, "侧边栏勾选用例");
   const checkbox = number => panel.locator(`#steps-container .step-card[data-step-index="${number - 1}"] .step-select-checkbox`);
   const button = panel.locator("#intent-btn");
   assert.equal((await button.innerText()).trim(), "标注意图");
+  await worker.evaluate(() => chrome.storage.local.set({ intentRangeGapPreference: "always" }));
 
-  // 3 and 5 checked: the range is 3-5, and step 4 is included and tinted.
   await checkbox(3).check();
+  assert.equal(await panel.locator(".confirm-overlay").count(), 0);
   await checkbox(5).check();
-  assert.equal((await button.innerText()).trim(), "标注第 3–5 步");
-  assert.equal(await button.getAttribute("title"), "包含中间未勾选的步骤");
-  assert.equal(await panel.locator("#steps-container.has-range-gaps .step-card.is-intent-highlighted:not(.is-selected)").count(), 1);
+  assert.equal((await button.innerText()).trim(), "标注所选");
+  assert.equal(await checkbox(4).isChecked(), false);
+  await panel.locator("#confirm-title").filter({ hasText: "补齐中间步骤" }).waitFor();
+  assert.match(await panel.locator("#confirm-message").innerText(), /第 4 步/);
+  assert.match(await panel.locator("#confirm-message").innerText(), /批量删除/);
+  assert.equal(await panel.locator(".confirm-dialog .confirm-submit").isDisabled(), true);
+  await panel.getByRole("radio", { name: "以后自动补齐" }).check();
+  assert.equal(await checkbox(4).isChecked(), false, "choosing a preference alone does not fill the gap");
+  await panel.keyboard.press("Escape");
+  await panel.locator(".confirm-overlay").waitFor({ state: "detached" });
+  assert.equal(await checkbox(4).isChecked(), false);
+  assert.equal(await worker.evaluate(async () => (await chrome.storage.local.get("stepSelectionGapPreference")).stepSelectionGapPreference), undefined);
 
   // Shift+click extends the selection back to step 2, which "登录" covers.
   await checkbox(2).click({ modifiers: ["Shift"] });
@@ -639,10 +687,26 @@ test("the side panel annotates the checked steps, asking before it replaces an a
   assert.deepEqual(stored.steps.map(step => [step.title, step.start, step.end]), [["下单", 2, 5]]);
   await panel.waitForFunction(() => document.querySelector("#intent-btn .intent-btn-range")?.hidden);
   assert.equal(await panel.locator("#steps-container .step-card.is-selected").count(), 0, "saving clears the selection");
+
+  await checkbox(3).check();
+  await checkbox(5).check();
+  await panel.getByRole("radio", { name: "以后自动补齐" }).check();
+  await panel.locator(".confirm-dialog .confirm-submit").click();
+  await panel.waitForFunction(() => document.querySelector('#steps-container [data-step-index="3"] .step-select-checkbox').checked);
+  await panel.locator("#batch-delete-steps-btn").click();
+  assert.match(await panel.locator("#confirm-message").innerText(), /3 个步骤（第 3、4、5 步）/);
+  await panel.locator(".confirm-cancel").click();
+  await checkbox(4).uncheck();
+  await panel.locator("#batch-delete-steps-btn").click();
+  assert.match(await panel.locator("#confirm-message").innerText(), /2 个步骤（第 3、5 步）/);
+  await panel.locator(".confirm-submit").click();
+  await panel.waitForFunction(() => document.querySelectorAll("#steps-container .step-card").length === 4);
+  const { actionOrder } = await worker.evaluate(() => chrome.storage.local.get("actionOrder"));
+  assert.deepEqual(actionOrder, ["sel0", "sel1", "sel3", "sel5"], "only explicitly checked steps are removed");
 });
 
-test("the workbench annotates the checked steps and keeps them adjustable on the list", async t => {
-  const { context, extensionId, caseId } = await seedSelectionCase(t, "工作台勾选用例");
+test("the workbench remembers annotation gap handling and allows manual selection", async t => {
+  const { context, extensionId, worker, caseId } = await seedSelectionCase(t, "工作台勾选用例");
   const page = await context.newPage();
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`chrome-extension://${extensionId}/ui/console.html?caseId=${caseId}`);
@@ -652,12 +716,23 @@ test("the workbench annotates the checked steps and keeps them adjustable on the
 
   await checkbox(4).check();
   await checkbox(6).check();
-  assert.equal((await add.innerText()).trim(), "标注第 4–6 步");
+  assert.equal((await add.innerText()).trim(), "标注所选");
+  assert.equal(await checkbox(5).isChecked(), false);
+  await page.locator("#confirm-title").filter({ hasText: "补齐中间步骤" }).waitFor();
+  assert.match(await page.locator("#confirm-message").innerText(), /第 5 步/);
+  const manualChoice = page.getByRole("radio", { name: "以后手动选择" });
+  await manualChoice.check();
+  await page.getByRole("radio", { name: "以后自动补齐" }).check();
+  assert.equal(await manualChoice.isChecked(), false);
+  await page.locator(".confirm-dialog .confirm-submit").click();
+  await page.waitForFunction(() => document.querySelector('#preview-steps-container [data-step-index="4"] .step-select-checkbox').checked);
+  assert.equal(await page.locator(".preview-intent-editor").count(), 0, "selection does not open the editor");
   await add.click();
   await page.waitForSelector(".preview-intent-editor");
   assert.equal(await page.locator(".confirm-dialog").count(), 0, "no annotation is in the way");
   assert.equal(await page.locator(".intent-step-position").inputValue(), "4");
   assert.equal(await page.locator(".intent-step-end").inputValue(), "6");
+  assert.equal(await worker.evaluate(async () => (await chrome.storage.local.get("stepSelectionGapPreference")).stepSelectionGapPreference), "always");
   // While the editor is open the checkboxes give way to picking on the cards.
   assert.equal(await checkbox(1).isVisible(), false);
   await page.locator('#preview-steps-container .step-card[data-step-index="2"] .step-description').click();
@@ -667,4 +742,35 @@ test("the workbench annotates the checked steps and keeps them adjustable on the
   await page.click(".preview-intent-editor .confirm-cancel");
   await page.waitForSelector(".preview-intent-editor", { state: "detached" });
   assert.equal((await add.innerText()).trim(), "新增测试步骤", "the selection was handed to the editor");
+
+  await checkbox(1).check();
+  await checkbox(4).check();
+  await page.waitForFunction(() => [1, 2].every(index =>
+    document.querySelector(`#preview-steps-container [data-step-index="${index}"] .step-select-checkbox`).checked));
+  assert.equal(await page.locator("#confirm-title").count(), 0, "a remembered preference skips the prompt");
+  await checkbox(2).uncheck();
+  await checkbox(6).check();
+  await page.waitForFunction(() => document.querySelector('#preview-steps-container [data-step-index="4"] .step-select-checkbox').checked);
+  assert.equal(await checkbox(2).isChecked(), false, "an explicit uncheck remains effective");
+  for (const number of [1, 3, 4, 5, 6]) await checkbox(number).uncheck();
+
+  await page.locator("#capture-settings-btn").click();
+  await page.locator("#step-selection-gap-preference").selectOption("ask");
+  await page.locator(".capture-settings-dialog .confirm-submit").click();
+  await page.waitForSelector(".capture-settings-dialog", { state: "detached" });
+  await checkbox(4).check();
+  await checkbox(6).check();
+  await manualChoice.check();
+  await page.locator(".confirm-dialog .confirm-submit").click();
+  await add.click();
+  await page.getByText("一条标注需要连续的步骤。", { exact: false }).waitFor();
+  assert.equal(await checkbox(5).isChecked(), false);
+  assert.equal(await page.locator(".preview-intent-editor").count(), 0);
+  assert.equal(await worker.evaluate(async () => (await chrome.storage.local.get("stepSelectionGapPreference")).stepSelectionGapPreference), "manual");
+  assert.equal(await page.locator("#confirm-title").count(), 0);
+  await checkbox(5).check();
+  await add.click();
+  await page.waitForSelector(".preview-intent-editor");
+  assert.equal(await page.locator(".intent-step-position").inputValue(), "4");
+  assert.equal(await page.locator(".intent-step-end").inputValue(), "6");
 });

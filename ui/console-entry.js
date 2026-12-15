@@ -1,4 +1,5 @@
 import "../shared/protocol.js";
+import "../shared/shortcuts.js";
 import "../shared/i18n.js";
 import "../shared/capture-settings.js";
 import "../vendor/fflate.js";

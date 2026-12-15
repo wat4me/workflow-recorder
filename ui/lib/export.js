@@ -13,6 +13,7 @@
 
   const { t } = globalThis.RecorderI18n;
   const EXPORT_SCREENSHOTS_KEY = "exportScreenshots";
+  const MAX_EXPORT_NAME_LENGTH = 120;
 
   async function readIncludeScreenshots() {
     const stored = await chrome.storage.local.get(EXPORT_SCREENSHOTS_KEY);
@@ -43,7 +44,7 @@
       .replace(/[<>:"/\\|?*\u0000-\u001F]/g, "-")
       .replace(/-+/g, "-")
       .replace(/\.(?:swrcase|zip|md|json)$/i, "")
-      .slice(0, 120)
+      .slice(0, MAX_EXPORT_NAME_LENGTH)
       .replace(/[. ]+$/g, "");
 
     if (!normalized || normalized === "." || normalized === "..") return fallback;
@@ -80,9 +81,8 @@
     return screenshotLines;
   }
 
-  async function addWorkflowFolder(writer, workflow, includeScreenshots) {
+  async function addWorkflowFolder(writer, workflow, baseName, includeScreenshots) {
     const { actions } = workflow;
-    const baseName = sanitizeExportName(workflow.name);
     const folder = `${baseName}/`;
     const doc = globalThis.StepDocGenerator
       ? globalThis.StepDocGenerator.generate(actions, workflow.intent || null)
@@ -103,7 +103,7 @@
     const baseName = sanitizeExportName(exportName);
     const writer = globalThis.RecorderArchiveStream.createWriter();
     try {
-      await addWorkflowFolder(writer, { name: baseName, actions, intent }, includeScreenshots);
+      await addWorkflowFolder(writer, { actions, intent }, baseName, includeScreenshots);
       triggerDownload(writer.finish(), `${baseName}.zip`);
     } catch (error) { writer.abort(); throw error; }
   }
@@ -114,16 +114,25 @@
 
     includeScreenshots ??= await readIncludeScreenshots();
     const writer = globalThis.RecorderArchiveStream.createWriter();
-    // Two cases may carry the same name; suffix duplicates so neither folder
-    // silently overwrites the other inside the archive.
-    const usedNames = new Map();
+    // Reserve the requested names before numbering duplicates. Also account for
+    // case-insensitive filesystems when the archive is extracted.
+    const nameKey = name => name.normalize("NFC").toLowerCase();
+    const baseNames = validWorkflows.map(workflow => sanitizeExportName(workflow.name));
+    const reserved = new Set(baseNames.map(nameKey));
+    const used = new Set();
     try {
-      for (const workflow of validWorkflows) {
-        const rawName = sanitizeExportName(workflow.name);
-        const count = (usedNames.get(rawName) || 0) + 1;
-        usedNames.set(rawName, count);
-        const uniqueName = count === 1 ? rawName : `${rawName}-${count}`;
-        await addWorkflowFolder(writer, { ...workflow, name: uniqueName }, includeScreenshots);
+      for (const [index, workflow] of validWorkflows.entries()) {
+        const base = baseNames[index];
+        let name = base;
+        if (used.has(nameKey(base))) {
+          let number = 2;
+          do {
+            const suffix = `-${number++}`;
+            name = `${base.slice(0, MAX_EXPORT_NAME_LENGTH - suffix.length)}${suffix}`;
+          } while (reserved.has(nameKey(name)) || used.has(nameKey(name)));
+        }
+        used.add(nameKey(name));
+        await addWorkflowFolder(writer, workflow, name, includeScreenshots);
       }
 
       triggerDownload(

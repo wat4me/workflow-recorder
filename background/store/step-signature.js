@@ -50,11 +50,33 @@ function describePayload(action) {
     case "newPage":
       return normalize(action.url);
     case "click":
-      return normalize(action.customTargetName);
+    case "dblclick":
+    case "rightClick":
+      return `${normalize(action.customTargetName)}${action.checkedState !== undefined ? `${PAIR}${String(action.checkedState)}` : ""}`;
     case "browserDialog":
       return JSON.stringify([action.dialogType, action.dialogMessage, action.dialogResult, action.dialogInput]);
     case "type":
       return normalize(action.value);
+    case "upload":
+      return JSON.stringify((action.files || []).map(file => [normalize(file?.name), file?.size ?? null, normalize(file?.type)]));
+    case "assert":
+      return JSON.stringify([
+        action.assertion?.visible ?? null,
+        normalize(action.assertion?.text),
+        action.assertion?.value === undefined ? null : normalize(action.assertion.value),
+        action.assertion?.checked ?? null,
+        action.assertion?.disabled ?? null,
+        normalize(action.assertion?.note),
+        Array.isArray(action.assertion?.checks)
+          ? action.assertion.checks.map(item => [
+            normalize(item?.mode),
+            normalize(item?.expected),
+            normalize(item?.sample),
+            normalize(item?.label),
+            describeTarget(item?.target)
+          ])
+          : null
+      ]);
     case "select":
       return `${normalize(action.label)}${PAIR}${normalize(action.value)}`;
     case "pressKey":

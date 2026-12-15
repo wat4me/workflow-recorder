@@ -9,10 +9,11 @@ const PENDING_REMOVALS_KEY = "pendingRecordingDraftRemovals";
 const detailKey = id => `recordingDraft:${id}`;
 const mediaKey = id => `recordingDraftMedia:${id}`;
 const STATE_KEYS = ["isRecording", "recordingTabIds", "tabsMapping", "resumableScope", "nextPageNumber",
-  "activeCaseId", "workspaceOrigin", "recordingCaptureSettings", "screenshotCaptureState", "workspaceIntent"];
+  "activeCaseId", "workspaceOrigin", "recordingCaptureSettings", "screenshotCaptureState", "workspaceIntent",
+  "insertBeforeActionId"];
 const emptyState = () => ({ isRecording: false, recordingTabIds: [], tabsMapping: {}, resumableScope: null,
   nextPageNumber: 1, activeCaseId: null, workspaceOrigin: null, recordingCaptureSettings: null,
-  workspaceIntent: null });
+  workspaceIntent: null, insertBeforeActionId: null });
 const uniqueTabs = ids => [...new Set((ids || []).filter(Number.isInteger))];
 const scopeTabs = state => uniqueTabs([...(state.recordingTabIds || []), ...(state.resumableScope?.tabIds || [])]);
 const bindTabs = (index, draftId, tabs) => index.map(entry => entry.id === draftId

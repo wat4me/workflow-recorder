@@ -49,6 +49,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     emptyState: document.getElementById("case-library-empty"),
     countBadge: document.getElementById("case-library-count"),
     allCasesButton: document.getElementById("all-cases-btn"),
+    folderDrawerToggle: document.getElementById("folder-drawer-toggle"),
     locationTitle: document.getElementById("library-location-title"),
     locationMeta: document.getElementById("library-location-meta"),
     actionbar: document.querySelector(".library-actionbar"),

@@ -61,13 +61,14 @@ export function createRecordingScope({ screencast }) {
 
   async function waitForBrowserContextChange(openerTabId, clickAt, timeoutMs) {
     const deadline = Date.now() + timeoutMs;
-    const startedAt = Date.now();
     let windowChange = null;
     while (Date.now() < deadline) {
       const change = findBrowserContextChange(openerTabId, clickAt);
       if (change?.openerTabId === openerTabId || change?.type === "javascript-dialog") return change;
       if (change) windowChange = change;
-      if (windowChange && Date.now() - startedAt >= 160) return windowChange;
+      // The window event can arrive well into the click's observation period.
+      // Give the more specific tab event time to follow it.
+      if (windowChange && Date.now() - windowChange.time >= 160) return windowChange;
       await wait(40);
     }
     return windowChange;

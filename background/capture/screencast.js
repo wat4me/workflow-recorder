@@ -4,6 +4,8 @@
  */
 const SCREENCAST_JPEG_QUALITY = 75;
 const STOP_SCREENCAST_TIMEOUT_MS = 100;
+const RECENT_FRAME_LIMIT = 8;
+const RECENT_FRAME_CHAR_LIMIT = 4 * 1024 * 1024;
 
 /** CDP screencast sessions and latest-frame cache for recorded tabs. */
 export function createScreencastManager() {
@@ -48,7 +50,7 @@ export function createScreencastManager() {
             everyNthFrame: Number.isInteger(plan.frameStride) ? plan.frameStride : 2
           });
         }
-        sessions.set(tabId, { frame: null, screenshots: plan.screenshots !== false });
+        sessions.set(tabId, { frames: [], frameChars: 0, screenshots: plan.screenshots !== false });
       } catch (error) {
         sessions.delete(tabId);
         contexts.delete(tabId);
@@ -101,8 +103,9 @@ export function createScreencastManager() {
     if (starts.has(tabId)) await starts.get(tabId);
     const session = sessions.get(tabId);
     if (!session) throw new Error(`Screencast is not active for tab ${tabId}`);
-    if (session.frame?.at >= afterAt) {
-      return session.frame;
+    const latest = getLatestFrame(tabId);
+    if (latest?.at >= afterAt) {
+      return latest;
     }
 
     return new Promise((resolve, reject) => {
@@ -122,7 +125,15 @@ export function createScreencastManager() {
   }
 
   function getLatestFrame(tabId) {
-    return sessions.get(tabId)?.frame || null;
+    return getFrameBefore(tabId, Infinity);
+  }
+
+  function getFrameBefore(tabId, beforeAt) {
+    let latest = null;
+    for (const frame of sessions.get(tabId)?.frames || []) {
+      if (frame.at < beforeAt && (!latest || frame.at >= latest.at)) latest = frame;
+    }
+    return latest;
   }
 
   function removeWaiter(tabId, waiter) {
@@ -166,13 +177,20 @@ export function createScreencastManager() {
 
     const session = sessions.get(tabId);
     if (!session) return;
+    const swapTime = params.metadata?.timestamp;
     const frame = {
-      at: Date.now(),
+      at: Number.isFinite(swapTime) && swapTime > 0 ? swapTime * 1000 : Date.now(),
       data: params.data,
       metadata: params.metadata || null,
       sessionId: params.sessionId
     };
-    session.frame = frame;
+    session.frames.push(frame);
+    session.frameChars += frame.data.length;
+    // Keep one frame even when a large viewport exceeds the history budget.
+    while (session.frames.length > RECENT_FRAME_LIMIT ||
+      (session.frames.length > 1 && session.frameChars > RECENT_FRAME_CHAR_LIMIT)) {
+      session.frameChars -= session.frames.shift().data.length;
+    }
     resolveWaiters(tabId, frame);
   });
 
@@ -189,6 +207,7 @@ export function createScreencastManager() {
     send,
     contexts: tabId => [...(contexts.get(tabId) || [])],
     getFrame,
+    getFrameBefore,
     getLatestFrame,
     has: tabId => sessions.has(tabId) || starts.has(tabId),
     start,

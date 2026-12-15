@@ -51,6 +51,7 @@ export const SCREENSHOT_ERROR_REASON = {
   pageClosed: "pageClosed",
   /** The worker was terminated mid-capture; the queue and CDP session went with it. */
   workerRestart: "workerRestart",
+  nextAction: "nextAction",
   /** Anything else: no frame was produced in time, the page never painted, etc. */
   captureFailed: "captureFailed"
 };
@@ -86,6 +87,7 @@ export function skippedCaptureFields(reason) {
  */
 export const CLEARED_BY_CAPTURE = [
   "screenshotError",
+  "screenshotErrorReason",
   "screenshotAttemptedAt",
   "screenshotSkippedReason"
 ];

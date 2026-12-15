@@ -8,7 +8,7 @@ if (!globalThis.RecorderCaseWorkbench) {
   function create(options) {
     const {
       list, emptyState, countBadge, selectionLabel, searchInput, searchScope, selectAll,
-      allCasesButton, locationTitle, locationMeta, actionbar,
+      allCasesButton, folderDrawerToggle, locationTitle, locationMeta, actionbar,
       folderList, createFolderButton, moveToFolderButton, importButton, exportPackageButton,
       exportDocumentsButton, deleteCasesButton, fileInput, onOpenCase, onCasesChanged = () => {}
     } = options;
@@ -249,6 +249,7 @@ if (!globalThis.RecorderCaseWorkbench) {
       searchScope.value = "current";
       ctx.expandFolderAncestors(folderId, ctx.collapsedFolders);
       render();
+      folderDrawerToggle?.setAttribute("aria-expanded", "false");
       locationTitle?.setAttribute("tabindex", "-1");
       locationTitle?.focus({ preventScroll: true });
     }
@@ -419,6 +420,7 @@ if (!globalThis.RecorderCaseWorkbench) {
     }
 
     ctx.render = render;
+    ctx.openFolder = openFolder;
     ctx.refresh = refresh;
     ctx.readDraggedCaseIds = readDraggedCaseIds;
     ctx.clearDragState = clearDragState;
@@ -433,10 +435,18 @@ if (!globalThis.RecorderCaseWorkbench) {
     });
     searchInput.addEventListener("input", render);
     searchScope.addEventListener("change", () => { ctx.selectedIds.clear(); render(); });
+    folderDrawerToggle?.addEventListener("click", () => {
+      const expanded = folderDrawerToggle.getAttribute("aria-expanded") === "true";
+      folderDrawerToggle.setAttribute("aria-expanded", String(!expanded));
+    });
     allCasesButton?.addEventListener("click", () => {
       ctx.selectedIds.clear();
       searchScope.value = "all";
       render();
+      if (folderDrawerToggle?.getAttribute("aria-expanded") === "true") {
+        folderDrawerToggle.setAttribute("aria-expanded", "false");
+        if (folderDrawerToggle.getClientRects().length) folderDrawerToggle.focus();
+      }
     });
     createFolderButton.addEventListener("click", async () => { await ctx.createFolder(); });
     moveToFolderButton.addEventListener("click", async () => { await ctx.showMoveDialog([...ctx.selectedIds]); });

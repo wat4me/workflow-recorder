@@ -36,20 +36,26 @@
       <section class="console-panel case-library-panel" id="case-library-panel">
         <div class="library-workspace">
           <aside class="case-folder-sidebar" aria-label="用例文件夹" data-i18n-aria-label="caseFolders">
-            <button class="all-cases-navigation" id="all-cases-btn" type="button"><span data-i18n="allCases">全部用例</span><span class="badge" id="case-library-count">0</span></button>
-            <div class="case-folder-heading" title="拖到其他目录可移入，拖到此标题可移回根目录。最多支持三级。" data-i18n-title="folderDragHint">
+            <button class="btn btn-secondary folder-drawer-toggle" id="folder-drawer-toggle" type="button" aria-expanded="false" aria-controls="folder-drawer-content">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"></path></svg>
               <span data-i18n="caseFolders">用例文件夹</span>
-              <button class="icon-btn" id="create-case-folder-btn" type="button" title="新建文件夹" aria-label="新建文件夹" data-i18n-title="createFolder" data-i18n-aria-label="createFolder">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
-              </button>
+              <svg class="folder-drawer-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>
+            </button>
+            <div class="folder-drawer-content" id="folder-drawer-content">
+              <button class="all-cases-navigation" id="all-cases-btn" type="button"><span data-i18n="allCases">全部用例</span><span class="badge" id="case-library-count">0</span></button>
+              <div class="case-folder-heading" title="拖到其他目录可移入，拖到此标题可移回根目录。最多支持三级。" data-i18n-title="folderDragHint">
+                <span data-i18n="caseFolders">用例文件夹</span>
+                <button class="icon-btn" id="create-case-folder-btn" type="button" title="新建文件夹" aria-label="新建文件夹" data-i18n-title="createFolder" data-i18n-aria-label="createFolder">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>
+                </button>
+              </div>
+              <p class="case-folder-hint" data-i18n="folderManageHint">拖拽移动 · 更多中重命名</p>
+              <div class="case-folder-list" id="case-folder-list"></div>
             </div>
-            <p class="case-folder-hint" data-i18n="folderManageHint">拖拽移动 · 更多中重命名</p>
-            <div class="case-folder-list" id="case-folder-list"></div>
           </aside>
           <div class="library-content">
             <div class="panel-head library-head">
               <div class="library-title">
-                <span class="library-eyebrow" data-i18n="caseManagement">用例管理</span>
                 <h2 id="library-location-title">全部用例</h2>
                 <span class="library-subtitle" id="library-location-meta"></span>
               </div>
@@ -105,6 +111,32 @@
           <h2 id="preview-title"></h2>
           <div class="panel-head-actions">
             <span class="badge" id="preview-step-count">0</span>
+            <div class="copy-task-control preview-copy-control">
+              <button type="button" class="btn btn-secondary copy-task-main" id="preview-copy-task-btn" data-i18n="copyForAI">复制给AI</button>
+              <button type="button" class="btn btn-secondary copy-task-menu-btn" id="preview-copy-task-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="preview-copy-task-menu" title="切换复制模板" aria-label="切换复制模板" data-i18n-title="copyTemplateChoose" data-i18n-aria-label="copyTemplateChoose">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="6 9 12 15 18 9"></polyline>
+                </svg>
+              </button>
+              <div id="preview-copy-task-menu" class="copy-task-menu" role="menu" hidden>
+                <button type="button" class="copy-task-option" role="menuitemradio" aria-checked="true" data-template="agent">
+                  <span class="copy-task-option-title" data-i18n="copyTemplateAgent">浏览器 Agent 执行</span>
+                  <small data-i18n="copyTemplateAgentDesc">带执行约束，适合直接交给浏览器 AI 复现</small>
+                </button>
+                <button type="button" class="copy-task-option" role="menuitemradio" aria-checked="false" data-template="automation">
+                  <span class="copy-task-option-title" data-i18n="copyTemplateAutomation">生成自动化测试脚本</span>
+                  <small data-i18n="copyTemplateAutomationDesc">转化为 Playwright 等脚本，优先使用 AX 与 data-*</small>
+                </button>
+                <button type="button" class="copy-task-option" role="menuitemradio" aria-checked="false" data-template="bugReport">
+                  <span class="copy-task-option-title" data-i18n="copyTemplateBugReport">Bug 复现与排查报告</span>
+                  <small data-i18n="copyTemplateBugReportDesc">突出路径、弹窗与断言证据，便于定位问题</small>
+                </button>
+                <button type="button" class="copy-task-option" role="menuitemradio" aria-checked="false" data-template="sop">
+                  <span class="copy-task-option-title" data-i18n="copyTemplateSop">可读操作手册（SOP）</span>
+                  <small data-i18n="copyTemplateSopDesc">面向人阅读的清晰图文步骤文档</small>
+                </button>
+              </div>
+            </div>
             <button type="button" class="btn btn-secondary" id="preview-intent-btn" aria-controls="preview-intent-pane"
               aria-expanded="false" data-i18n="intentAnnotationTitle">标注意图</button>
             <button type="button" class="btn btn-primary" id="preview-continue-btn" data-i18n="continueRecording">继续录制</button>

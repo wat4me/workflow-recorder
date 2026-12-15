@@ -18,12 +18,23 @@
    */
   async function openCaptureSettings() {
     const { EXPORT_SCREENSHOTS_KEY, readIncludeScreenshots } = globalThis.RecorderExport;
-    const [current, storedDisplay, includeScreenshots] = await Promise.all([
+    const { GAP_PREFERENCE_KEY, readGapPreference } = displaySettings;
+    const shortcutsHelper = globalThis.RecorderShortcuts;
+    const shortcutsKey = shortcutsHelper?.SHORTCUTS_KEY || "recordingShortcuts";
+    const [current, storedDisplay, includeScreenshots, gapPreference, storedShortcuts, storedTheme] = await Promise.all([
       settings.readCaptureSettings(),
       chrome.storage.local.get(displaySettings.STEP_DISPLAY_SETTINGS_KEY),
-      readIncludeScreenshots()
+      readIncludeScreenshots(),
+      readGapPreference(),
+      chrome.storage.local.get(shortcutsKey),
+      chrome.storage.local.get("uiTheme")
     ]);
+    const currentTheme = storedTheme?.uiTheme === "dark" ? "dark" : "light";
+    const currentLanguage = globalThis.RecorderI18n.getLanguage?.() === "en" ? "en" : "zh_CN";
     const currentDisplay = displaySettings.normalize(storedDisplay[displaySettings.STEP_DISPLAY_SETTINGS_KEY]);
+    const currentShortcuts = shortcutsHelper
+      ? shortcutsHelper.normalizeShortcuts(storedShortcuts[shortcutsKey])
+      : { hover: "Alt+H", assert: "Alt+A" };
     return new Promise(resolve => {
       const overlay = document.createElement("div");
       overlay.className = "confirm-overlay";
@@ -32,6 +43,22 @@
         <div class="confirm-dialog capture-settings-dialog" role="dialog" aria-modal="true" aria-labelledby="capture-settings-title">
           <div class="confirm-content">
             <h3 id="capture-settings-title">${escapeHtml(t("captureSettingsTitle", [], "录制设置"))}</h3>
+            <div class="settings-appearance-row">
+              <label class="recording-name-field">
+                <span>${escapeHtml(t("settingsThemeLabel", [], "界面主题"))}</span>
+                <select id="settings-ui-theme">
+                  <option value="light">${escapeHtml(t("themeLight", [], "浅色"))}</option>
+                  <option value="dark">${escapeHtml(t("themeDark", [], "深色"))}</option>
+                </select>
+              </label>
+              <label class="recording-name-field">
+                <span>${escapeHtml(t("settingsLanguageLabel", [], "界面语言"))}</span>
+                <select id="settings-ui-language">
+                  <option value="zh_CN">简体中文</option>
+                  <option value="en">English</option>
+                </select>
+              </label>
+            </div>
             <p id="capture-settings-message">${escapeHtml(t(
               "captureSettingsMessage",
               [],
@@ -67,6 +94,45 @@
               [],
               "截图始终按标签页当前的原生分辨率保存，不做缩放。截图采集设置在下次开始或继续录制时生效；侧边栏显示设置保存后立即生效。"
             ))}</p>
+            <label class="recording-name-field">
+              <span>${escapeHtml(t("stepGapSetting", [], "勾选不连续的步骤"))}</span>
+              <select id="step-selection-gap-preference" aria-describedby="step-gap-setting-hint">
+                <option value="ask">${escapeHtml(t("stepGapAsk", [], "先询问"))}</option>
+                <option value="always">${escapeHtml(t("stepGapAlways", [], "以后自动补齐"))}</option>
+                <option value="manual">${escapeHtml(t("stepGapManual", [], "以后手动选择"))}</option>
+              </select>
+            </label>
+            <p class="capture-settings-hint" id="step-gap-setting-hint">${escapeHtml(t(
+              "stepGapSettingHint", [], "补齐时会勾选中间步骤。标注和批量删除都按勾选执行。"
+            ))}</p>
+            <div class="shortcut-settings-group">
+              <div class="shortcut-settings-head">
+                <span class="shortcut-settings-title">${escapeHtml(t("recordingShortcutsTitle", [], "录制快捷键"))}</span>
+                <button type="button" class="shortcut-reset-btn" id="reset-shortcuts-btn">${escapeHtml(t("resetShortcuts", [], "恢复默认"))}</button>
+              </div>
+              <div class="shortcut-row">
+                <label for="shortcut-assert-input">${escapeHtml(t("shortcutAssertLabel", [], "点选断言 / 取证"))}</label>
+                <div class="shortcut-input-wrap">
+                  <input type="text" id="shortcut-assert-input" class="shortcut-capture-input" readonly
+                    placeholder="${escapeHtml(t("shortcutCapturePlaceholder", [], "按下组合键…"))}">
+                  <button type="button" class="shortcut-clear-btn" data-clear-shortcut="assert"
+                    title="${escapeHtml(t("clearShortcut", [], "清空快捷键"))}" aria-label="${escapeHtml(t("clearShortcut", [], "清空快捷键"))}">×</button>
+                </div>
+              </div>
+              <div class="shortcut-row">
+                <label for="shortcut-hover-input">${escapeHtml(t("shortcutHoverLabel", [], "手动记录悬停"))}</label>
+                <div class="shortcut-input-wrap">
+                  <input type="text" id="shortcut-hover-input" class="shortcut-capture-input" readonly
+                    placeholder="${escapeHtml(t("shortcutCapturePlaceholder", [], "按下组合键…"))}">
+                  <button type="button" class="shortcut-clear-btn" data-clear-shortcut="hover"
+                    title="${escapeHtml(t("clearShortcut", [], "清空快捷键"))}" aria-label="${escapeHtml(t("clearShortcut", [], "清空快捷键"))}">×</button>
+                </div>
+              </div>
+              <p class="capture-settings-hint" id="shortcut-settings-hint">${escapeHtml(t(
+                "recordingShortcutsHint", [], "点击输入框后按下包含 Alt / Ctrl / Meta 的组合键即可修改，保存后立即生效。"
+              ))}</p>
+              <p class="shortcut-error" id="shortcut-settings-error" hidden role="alert"></p>
+            </div>
             ${globalThis.WorkflowRecorderProtocol.RECORDING_DEBUG_ENABLED ? `
             <div class="recording-debug-tools">
               <p class="capture-settings-hint">${escapeHtml(t("recordingDebugHint", [], "调试版：保留近期点击判定、页面尺寸和 DOM 变化，不包含输入内容。复现后可导出日志。"))}</p>
@@ -80,12 +146,76 @@
           </div>
         </div>`;
 
+      const themeSelect = overlay.querySelector("#settings-ui-theme");
+      themeSelect.value = currentTheme;
+      const languageSelect = overlay.querySelector("#settings-ui-language");
+      languageSelect.value = currentLanguage;
       const toggle = overlay.querySelector("#capture-screenshots-enabled");
       toggle.checked = current.screenshots;
       const expandedToggle = overlay.querySelector("#sidebar-screenshots-expanded");
       expandedToggle.checked = currentDisplay.screenshotsExpanded;
       const exportToggle = overlay.querySelector("#export-screenshots-enabled");
       exportToggle.checked = includeScreenshots;
+      const gapSelect = overlay.querySelector("#step-selection-gap-preference");
+      gapSelect.value = gapPreference;
+      const shortcutDraft = { ...currentShortcuts };
+      const shortcutInputs = {
+        assert: overlay.querySelector("#shortcut-assert-input"),
+        hover: overlay.querySelector("#shortcut-hover-input")
+      };
+      const shortcutError = overlay.querySelector("#shortcut-settings-error");
+      const syncShortcutInputs = () => {
+        for (const [key, input] of Object.entries(shortcutInputs)) {
+          if (input) input.value = shortcutDraft[key] || "";
+        }
+      };
+      const showShortcutError = message => {
+        if (!shortcutError) return;
+        shortcutError.textContent = message || "";
+        shortcutError.hidden = !message;
+      };
+      const hasShortcutConflict = () => Boolean(shortcutDraft.assert && shortcutDraft.hover && shortcutDraft.assert === shortcutDraft.hover);
+      syncShortcutInputs();
+
+      for (const [name, input] of Object.entries(shortcutInputs)) {
+        input?.addEventListener("keydown", event => {
+          if (event.key === "Tab") return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.key === "Escape") {
+            input.blur();
+            return;
+          }
+          if ((event.key === "Backspace" || event.key === "Delete") && !event.ctrlKey && !event.metaKey && !event.altKey) {
+            shortcutDraft[name] = "";
+            syncShortcutInputs();
+            showShortcutError("");
+            return;
+          }
+          const captured = shortcutsHelper?.shortcutFromEvent(event);
+          if (!captured?.valid) {
+            if (captured?.reason === "modifier-required") {
+              showShortcutError(t("shortcutModifierRequired", [], "快捷键需包含 Alt、Ctrl 或 Meta 修饰键"));
+            }
+            return;
+          }
+          shortcutDraft[name] = captured.shortcut;
+          syncShortcutInputs();
+          showShortcutError(hasShortcutConflict() ? t("shortcutConflict", [], "两个快捷键不能相同，请重新设置") : "");
+        });
+      }
+      for (const btn of overlay.querySelectorAll("[data-clear-shortcut]")) {
+        btn.addEventListener("click", () => {
+          shortcutDraft[btn.dataset.clearShortcut] = "";
+          syncShortcutInputs();
+          showShortcutError("");
+        });
+      }
+      overlay.querySelector("#reset-shortcuts-btn")?.addEventListener("click", () => {
+        Object.assign(shortcutDraft, shortcutsHelper?.DEFAULT_SHORTCUTS || { hover: "Alt+H", assert: "Alt+A" });
+        syncShortcutInputs();
+        showShortcutError("");
+      });
       for (const [id, action] of [["export-recording-debug", "exportRecordingDebug"], ["clear-recording-debug", "clearRecordingDebug"]]) {
         const button = overlay.querySelector(`#${id}`);
         button?.addEventListener("click", async () => {
@@ -106,15 +236,27 @@
       let finishing = false;
       const finish = async saved => {
         if (finishing) return;
+        if (saved && hasShortcutConflict()) {
+          showShortcutError(t("shortcutConflict", [], "两个快捷键不能相同，请重新设置"));
+          return;
+        }
         finishing = true;
         const submit = overlay.querySelector(".confirm-submit");
         submit.disabled = true;
         try {
-          if (saved) await chrome.storage.local.set({
-            [settings.CAPTURE_SETTINGS_KEY]: settings.normalizeCaptureSettings({ screenshots: toggle.checked }),
-            [displaySettings.STEP_DISPLAY_SETTINGS_KEY]: displaySettings.normalize({ screenshotsExpanded: expandedToggle.checked }),
-            [EXPORT_SCREENSHOTS_KEY]: exportToggle.checked
-          });
+          if (saved) {
+            await chrome.storage.local.set({
+              [settings.CAPTURE_SETTINGS_KEY]: settings.normalizeCaptureSettings({ screenshots: toggle.checked }),
+              [displaySettings.STEP_DISPLAY_SETTINGS_KEY]: displaySettings.normalize({ screenshotsExpanded: expandedToggle.checked }),
+              [EXPORT_SCREENSHOTS_KEY]: exportToggle.checked,
+              [shortcutsKey]: shortcutsHelper ? shortcutsHelper.normalizeShortcuts(shortcutDraft) : shortcutDraft,
+              ...(themeSelect.value !== currentTheme ? { uiTheme: themeSelect.value } : {}),
+              ...(gapSelect.value !== gapPreference ? { [GAP_PREFERENCE_KEY]: gapSelect.value } : {})
+            });
+            if (languageSelect.value !== currentLanguage) {
+              await globalThis.RecorderI18n.setLanguage(languageSelect.value);
+            }
+          }
           close();
           resolve(saved);
         } catch (error) {
@@ -124,7 +266,7 @@
         }
       };
       const onKeyDown = event => {
-        if (event.key === "Enter" && !event.target?.closest?.("button, .recording-debug-tools")) {
+        if (event.key === "Enter" && !event.target?.closest?.("button, select, .recording-debug-tools, .shortcut-capture-input")) {
           event.preventDefault();
           finish(true);
         }

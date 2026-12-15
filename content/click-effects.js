@@ -4,14 +4,31 @@
   const WINDOW_MS = 1200;
 
   /**
-   * The element whose checked state a click toggles, for a checkbox, radio or
-   * the label that wraps one. Null for everything else.
+   * The element whose checked state a click toggles, for a checkbox, radio,
+   * wrapping label, or ARIA checkbox/radio/switch. Null for everything else.
    */
   function checkableTargetOf(target) {
     const candidate = target?.tagName?.toUpperCase?.() === "LABEL" && target.control ? target.control : target;
     const tag = candidate?.tagName?.toUpperCase?.();
     const type = String(candidate?.getAttribute?.("type") || "").toLowerCase();
-    return tag === "INPUT" && (type === "checkbox" || type === "radio") ? candidate : null;
+    if (tag === "INPUT" && (type === "checkbox" || type === "radio")) return candidate;
+    const role = String(candidate?.getAttribute?.("role") || "").trim().toLowerCase();
+    if (["checkbox", "radio", "switch"].includes(role)) return candidate;
+    return null;
+  }
+
+  function readCheckedValue(element) {
+    if (!element) return undefined;
+    const tag = element.tagName?.toUpperCase?.();
+    const type = String(element.getAttribute?.("type") || "").toLowerCase();
+    if (tag === "INPUT" && (type === "checkbox" || type === "radio")) {
+      return element.indeterminate ? "mixed" : !!element.checked;
+    }
+    const ariaChecked = String(element.getAttribute?.("aria-checked") || "").trim().toLowerCase();
+    if (ariaChecked === "true") return true;
+    if (ariaChecked === "false") return false;
+    if (ariaChecked === "mixed") return "mixed";
+    return undefined;
   }
 
   function create({ onFinish }) {
@@ -28,18 +45,23 @@
       if (!observation || observation.done) return;
       observation.done = true;
       clearTimeout(observation.timer);
+      let checkedState;
       if (observation.checkable) {
-        observation.checkable.removeEventListener?.("change", observation.onCheckedChange);
+        if (observation.onCheckedChange) {
+          observation.checkable.removeEventListener?.("change", observation.onCheckedChange);
+        }
+        checkedState = readCheckedValue(observation.checkable);
         // Backstop for an interrupt that beat the change event: compare the
         // state directly before the observation is sealed.
-        if (!changed && !!observation.checkable.checked !== observation.checkedBefore) {
+        if (!changed && checkedState !== undefined && checkedState !== observation.checkedBefore) {
           changed = true;
           reason = "checked-changed";
         }
         observation.checkable = null;
       }
       observation.result = { changed, reason, observedAt: Date.now(),
-        interrupted: reason === "next-interaction" || reason === "viewport-resize" };
+        interrupted: reason === "next-interaction" || reason === "viewport-resize",
+        ...(checkedState !== undefined ? { checkedState } : {}) };
       onFinish?.(observation, evidence);
       observation.target = null;
       observation.visibility.clear();
@@ -51,19 +73,20 @@
     function begin(id, target, baseline) {
       interrupt("next-interaction");
       const checkable = checkableTargetOf(target);
+      const isNativeInput = checkable?.tagName?.toUpperCase?.() === "INPUT";
       const observation = { id, target, baseline, startedAt: Date.now(), deadline: Date.now() + WINDOW_MS,
         viewportWidth: window.innerWidth, viewportHeight: window.innerHeight,
         strong: !!globalThis.RecorderTargeting?.hasClickSemantics(target),
         // A toggle's effect is its state: the checked property changes without
         // any MutationRecord, so the change event and this snapshot are the
         // only evidence a checkbox or radio click can produce.
-        checkable, checkedBefore: checkable ? !!checkable.checked : false,
+        checkable, checkedBefore: checkable ? readCheckedValue(checkable) : undefined,
         visibility: new Map(), waiters: [], done: false };
       for (let element = target; element && element !== document.body && element !== document.documentElement; element = element.parentElement) {
         observation.visibility.set(element, visibility(element));
       }
       observation.timer = setTimeout(() => finish(observation, false, "timeout"), WINDOW_MS);
-      if (checkable) {
+      if (isNativeInput) {
         observation.onCheckedChange = () => finish(observation, true, "checked-changed");
         checkable.addEventListener("change", observation.onCheckedChange, { once: true });
       }

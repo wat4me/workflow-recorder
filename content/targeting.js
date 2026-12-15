@@ -126,6 +126,29 @@
     return (element.innerText || element.textContent || "").replace(/\r\n?/g, "\n").trim();
   }
 
+  /**
+   * Reads the checked/on state for checkboxes, radios, wrapping labels, and
+   * ARIA checkbox/radio/switch controls. Returns undefined for other elements.
+   */
+  function readCheckableState(element) {
+    if (!element) return undefined;
+    const candidate = element.tagName?.toUpperCase?.() === "LABEL" && element.control
+      ? element.control : element;
+    const tag = candidate?.tagName?.toUpperCase?.();
+    const type = String(candidate?.getAttribute?.("type") || "").toLowerCase();
+    if (tag === "INPUT" && (type === "checkbox" || type === "radio")) {
+      return candidate.indeterminate ? "mixed" : !!candidate.checked;
+    }
+    const role = String(candidate?.getAttribute?.("role") || "").trim().toLowerCase();
+    if (["checkbox", "radio", "switch"].includes(role)) {
+      const ariaChecked = String(candidate.getAttribute("aria-checked") || "").trim().toLowerCase();
+      if (ariaChecked === "true") return true;
+      if (ariaChecked === "false") return false;
+      if (ariaChecked === "mixed") return "mixed";
+    }
+    return undefined;
+  }
+
   globalThis.RecorderTargeting = {
     getDragSourceElement,
     getDragTargetElement,
@@ -135,6 +158,7 @@
     isMeaningfulClickTarget,
     hasClickSemantics,
     makePointerPoint,
-    makeTopViewportPointer
+    makeTopViewportPointer,
+    readCheckableState
   };
 })();

@@ -141,5 +141,17 @@ test("a label wrapping a checkbox resolves the control it toggles", async () => 
   h.effects.begin("label", label, 0);
   box.checked = true;
   box.fire("change");
-  assert.equal((await h.effects.wait("label")).changed, true);
+  const result = await h.effects.wait("label");
+  assert.equal(result.changed, true);
+  assert.equal(result.checkedState, true);
+});
+
+test("ARIA switch state changes report the final checkedState", async () => {
+  const h = harness();
+  const sw = h.element(null, { tagName: "BUTTON", role: "switch", "aria-checked": "false" }, true);
+  h.effects.begin("sw", sw, 0);
+  h.attribute(sw, "aria-checked", "true");
+  const result = await h.effects.wait("sw");
+  assert.equal(result.changed, true);
+  assert.equal(result.checkedState, true);
 });

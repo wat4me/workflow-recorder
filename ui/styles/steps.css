@@ -146,15 +146,6 @@
 .step-card.has-selection {
   --step-connector-left: 40px;
 }
-/* A selection with holes annotates first to last checked step; the unchecked
-   steps it includes get a lighter, dashed tint than the checked ones. */
-.steps-container.has-range-gaps .step-card.is-intent-highlighted:not(.is-selected) {
-  border-style: dashed;
-  border-color: var(--accent-subtle);
-  background: var(--bg-list-hover);
-  box-shadow: inset 3px 0 var(--accent-subtle);
-}
-
 .step-select-checkbox {
   /* Align the leading controls to the header, not the full card height. */
   margin-top: calc((var(--step-header-height) - 14px) / 2);
@@ -274,6 +265,7 @@
 }
 
 .step-rename-btn,
+.step-more-btn,
 .step-delete-btn {
   display: inline-flex;
   align-items: center;
@@ -290,9 +282,252 @@
   opacity: 1;
 }
 
-.step-rename-btn:hover {
+.step-rename-btn:hover,
+.step-more-btn:hover {
   background: var(--accent-light);
   color: var(--accent-color);
+}
+
+.step-more-wrap {
+  position: relative;
+}
+
+.step-more-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 40;
+  min-width: 136px;
+  padding: 4px;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md, 0 8px 20px rgba(15, 23, 42, 0.14));
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.step-more-menu[hidden] {
+  display: none;
+}
+
+.step-more-item {
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.step-more-item:enabled:hover {
+  background: var(--bg-secondary);
+  box-shadow: none;
+}
+
+.step-more-item:enabled:active {
+  background: var(--bg-tertiary);
+  box-shadow: none;
+}
+
+.step-more-item:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.insert-point-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  margin-bottom: 6px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-light);
+  border: 1px dashed var(--accent-color);
+  color: var(--accent-color);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.insert-point-banner[hidden] {
+  display: none;
+}
+
+.insert-point-clear-btn {
+  border: 1px solid var(--accent-color);
+  border-radius: var(--radius-xs);
+  background: var(--bg-primary);
+  color: var(--accent-color);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.step-card.is-insert-anchor {
+  border-bottom: 2px dashed var(--accent-color);
+}
+
+.redundant-steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+  margin-top: 8px;
+}
+
+.redundant-step-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xs);
+  background: var(--bg-secondary);
+  cursor: pointer;
+}
+
+.redundant-step-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.redundant-step-info strong {
+  font-size: 12px;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.redundant-step-info small {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.assert-editor-dialog {
+  width: min(460px, 100%);
+  max-height: calc(100vh - 32px);
+}
+
+.assert-editor-dialog .confirm-content {
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.assert-checks-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.assert-checks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+  margin-top: 6px;
+}
+
+.assert-check-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+}
+
+.assert-check-row-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.assert-check-row-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assert-check-mode-select {
+  height: 26px;
+  padding: 2px 6px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xs);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 11px;
+}
+
+.assert-check-remove-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  flex: none;
+}
+
+.assert-check-remove-btn:hover:not(:disabled) {
+  background: var(--danger-light);
+  color: var(--danger-color);
+}
+
+.assert-check-remove-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.assert-check-expected-input {
+  width: 100%;
+  height: 30px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-xs);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+}
+
+.assert-check-expected-input[hidden] {
+  display: none;
+}
+
+.assert-check-sample {
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .step-delete-btn:hover {
@@ -310,9 +545,21 @@
   white-space: nowrap;
 }
 
-.step-type-badge.click {
+.step-type-badge.click,
+.step-type-badge.dblclick,
+.step-type-badge.rightclick {
   background: var(--accent-light);
   color: var(--accent-color);
+}
+
+.step-type-badge.upload {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.step-type-badge.assert {
+  background: #d1fae5;
+  color: #047857;
 }
 
 .step-type-badge.type {
@@ -358,6 +605,8 @@
 :root[data-theme="dark"] .step-type-badge.presskey { background: var(--warning-light); color: var(--warning-text); }
 :root[data-theme="dark"] .step-type-badge.hover { background: #1a3b38; color: #8ee2d4; }
 :root[data-theme="dark"] .step-type-badge.drag { background: #452e23; color: #ffbd9a; }
+:root[data-theme="dark"] .step-type-badge.upload { background: #173347; color: #7dd3fc; }
+:root[data-theme="dark"] .step-type-badge.assert { background: #123b2f; color: #6ee7b7; }
 
 .step-page-tag {
   font-size: 10px;
@@ -605,6 +854,111 @@
   display: none;
 }
 
+/* ── Drag-to-reorder steps (side panel workspace) ── */
+.steps-compact .step-card.is-reorderable {
+  cursor: default;
+}
+
+.steps-compact .step-card.is-reorderable .step-index {
+  position: relative;
+  cursor: ns-resize;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.steps-compact:not(.is-reordering-steps) .step-card.is-reorderable:hover:not(.is-page-collapsed) .step-index,
+.steps-compact .step-card.is-dragging .step-index {
+  color: transparent;
+}
+
+.steps-compact:not(.is-reordering-steps) .step-card.is-reorderable:hover:not(.is-page-collapsed) .step-index:hover {
+  background: var(--bg-tertiary);
+}
+
+.steps-compact:not(.is-reordering-steps) .step-card.is-reorderable:hover:not(.is-page-collapsed) .step-index::before,
+.steps-compact .step-card.is-dragging .step-index::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  transform: translate(-2.75px, -4.5px);
+  box-shadow:
+    3.5px 0 0 var(--text-faint),
+    0 3.5px 0 var(--text-faint),
+    3.5px 3.5px 0 var(--text-faint),
+    0 7px 0 var(--text-faint),
+    3.5px 7px 0 var(--text-faint);
+  pointer-events: none;
+}
+
+.steps-compact:not(.is-reordering-steps) .step-card.is-reorderable:hover:not(.is-page-collapsed) .step-index:hover::before {
+  background: var(--text-secondary);
+  box-shadow:
+    3.5px 0 0 var(--text-secondary),
+    0 3.5px 0 var(--text-secondary),
+    3.5px 3.5px 0 var(--text-secondary),
+    0 7px 0 var(--text-secondary),
+    3.5px 7px 0 var(--text-secondary);
+}
+
+.steps-container.is-recording.steps-compact:not(.is-reordering-steps) .step-card.is-last-step.is-reorderable:hover:not(.is-page-collapsed) .step-index::before,
+.steps-container.is-recording.steps-compact .step-card.is-last-step.is-dragging .step-index::before {
+  background: #fff;
+  box-shadow:
+    3.5px 0 0 #fff,
+    0 3.5px 0 #fff,
+    3.5px 3.5px 0 #fff,
+    0 7px 0 #fff,
+    3.5px 7px 0 #fff;
+}
+
+.steps-compact .step-card.is-dragging > :not(.step-page-heading, .step-intent-marker, .step-intent-end) {
+  opacity: 0.42;
+}
+
+.step-drag-ghost-wrap {
+  position: fixed;
+  top: -9999px;
+  left: -9999px;
+  height: auto;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.steps-container.steps-compact .step-card.step-drag-ghost {
+  background: var(--bg-primary);
+  border: 1px solid var(--border-hover);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+}
+
+.steps-compact .step-card:is(.is-drop-before, .is-drop-after)::after {
+  content: "";
+  display: block;
+  position: absolute;
+  top: auto;
+  bottom: auto;
+  left: 0;
+  right: 0;
+  width: auto;
+  height: 2px;
+  background: var(--accent-color);
+  border-radius: 1px;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.steps-compact .step-card.is-drop-before::after {
+  top: var(--step-drop-before-top, -1px);
+}
+
+.steps-compact .step-card.is-drop-after::after {
+  bottom: -1px;
+}
+
 .steps-compact .step-page-heading:not([hidden]) {
   display: flex;
   align-items: center;
@@ -713,6 +1067,25 @@
   gap: 2px;
 }
 
+/* Keep per-step delete always visible; reveal secondary edit/more controls on
+   hover, keyboard focus, or while the step menu is open to reduce visual noise. */
+.steps-compact .step-card .step-rename-btn,
+.steps-compact .step-card .step-more-wrap {
+  opacity: 0;
+}
+
+.steps-compact .step-card:is(:hover, :focus-within, .is-menu-open) .step-rename-btn,
+.steps-compact .step-card:is(:hover, :focus-within, .is-menu-open) .step-more-wrap {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .steps-compact .step-card .step-rename-btn,
+  .steps-compact .step-card .step-more-wrap {
+    opacity: 1;
+  }
+}
+
 .steps-compact .step-status-tag {
   justify-self: start;
   max-width: 100%;
@@ -749,8 +1122,8 @@
 .step-media.is-loading,
 .step-media.is-missing {
   justify-content: center;
-  width: 96px;
-  height: 54px;
+  width: 98px;
+  height: 56px;
   padding: 4px 7px;
   border: 1px dashed var(--border-color);
   border-radius: var(--radius-sm);
@@ -995,6 +1368,55 @@
   color: var(--text-muted);
   font-size: 12px;
   line-height: 1.6;
+}
+
+.confirm-dialog:has(> .confirm-choice-form) {
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+}
+
+.confirm-choice-form {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.confirm-radio-group {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+
+.confirm-radio-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: var(--control-h);
+  padding: 6px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--control-radius);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.confirm-radio-option:has(input:checked) {
+  background: var(--accent-light);
+  border-color: var(--accent-color);
+}
+
+.confirm-radio-option input {
+  flex: 0 0 auto;
+  margin: 0;
+  accent-color: var(--accent-color);
+}
+
+.confirm-choice-form + .confirm-actions .confirm-submit:disabled {
+  opacity: .5;
+  cursor: not-allowed;
 }
 
 .confirm-actions {
@@ -1278,13 +1700,6 @@
   border-color: var(--border-hover);
   background: var(--bg-hover);
   color: var(--text-primary);
-}
-
-/* Clearing the workspace is the destructive one: it warns on hover. */
-#clear-steps-btn:hover:not(:disabled) {
-  border-color: var(--danger-color);
-  background: var(--danger-light);
-  color: var(--danger-color);
 }
 
 .step-clear-btn:disabled {

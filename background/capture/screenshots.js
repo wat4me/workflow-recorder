@@ -29,6 +29,7 @@ const STOP_WAIT = Symbol("stop-capture-wait");
 
 export function createScreenshotManager(dependencies) {
   const lanes = new Map();
+  const actionWindows = new Map();
   const claimedActionIds = new Set();
   let stateWriteTail = Promise.resolve();
   let lastStateUpdatedAt = Date.now();
@@ -99,8 +100,39 @@ export function createScreenshotManager(dependencies) {
     return lanes.get(tabId);
   }
 
+  // Observe the action before validation or queued writes. A later action
+  // can arrive before the previous step exists in storage.
+  function observeAction(tabId, timestamp, timing) {
+    if (!Number.isInteger(tabId)) return {};
+    const now = Date.now();
+    const reportedAt = Math.min(Number(timestamp) || now, now);
+    const startAt = Math.min(timing?.startAt || reportedAt, reportedAt);
+    const afterAt = Math.max(startAt, Math.min(timing?.endAt || reportedAt, reportedAt));
+    const screencast = dependencies.screencast;
+    const beforeFrameData = screencast.getFrameBefore(tabId, startAt);
+    const previous = actionWindows.get(tabId);
+    let close;
+    const closed = new Promise(resolve => { close = resolve; });
+    const captureWindow = { startAt, afterAt, closed, close };
+    if (previous && previous.startAt > startAt) {
+      // Debounced input from another frame can arrive behind a later action.
+      closeAt(captureWindow, previous.startAt, screencast.getFrameBefore(tabId, previous.startAt));
+    } else {
+      if (previous) closeAt(previous, startAt, beforeFrameData);
+      actionWindows.set(tabId, captureWindow);
+    }
+    return { beforeFrameData, captureWindow };
+  }
+
+  function closeAt(window, endAt, frame) {
+    window.endAt = endAt;
+    window.endFrame = frame;
+    window.close(STOP_WAIT);
+  }
+
   return {
     beforeKeyFor: services.beforeKeyFor,
+    observeAction,
     snapshotFrameData: services.snapshotFrameData,
     storeFrameBlob: services.storeFrameBlob,
     recoverInterruptedJobs: services.recoverInterruptedJobs,
@@ -114,9 +146,9 @@ export function createScreenshotManager(dependencies) {
       framesFrozen = true;
       for (const lane of lanes.values()) lane.freezeFrames();
     },
-    schedule(actionId, tab, actionType, activityAt) {
+    schedule(actionId, tab, actionType, activityAt, captureWindow) {
       if (!actionId || !tab?.id || !tab.windowId) return;
-      laneFor(tab.id).schedule(actionId, tab, actionType, activityAt);
+      laneFor(tab.id).schedule(actionId, tab, actionType, activityAt, captureWindow);
     },
     async handleManual(target) {
       if (getState().busy) return { success: false, busy: true,
@@ -132,6 +164,7 @@ export function createScreenshotManager(dependencies) {
       }
     },
     markContextClosed(tabId, windowId) {
+      actionWindows.delete(tabId);
       for (const lane of lanes.values()) lane.markContextClosed(tabId, windowId);
     },
     async flush() {
@@ -142,6 +175,7 @@ export function createScreenshotManager(dependencies) {
         } while (getState().pendingCount > 0);
       } finally {
         if (!manualRequestPending && getState().pendingCount === 0) lanes.clear();
+        actionWindows.clear();
         stopRequested = false;
         framesFrozen = false;
         finishing = false;
@@ -174,7 +208,7 @@ function createTabScreenshotManager({ t, queueAction, screencast, mediaStore, de
 
   function freezeJob(job) {
     if (!job || job.cancelled) return;
-    job.frameData ||= screencast.getLatestFrame(job.tabId);
+    job.frameData = bestCachedFrame(job);
     job.frameFrozen = true;
   }
 
@@ -247,7 +281,7 @@ function createTabScreenshotManager({ t, queueAction, screencast, mediaStore, de
     broadcastState(busy, kind).catch(() => {});
   }
 
-  function schedule(actionId, senderTab, actionType = "", activityAt = 0) {
+  function schedule(actionId, senderTab, actionType = "", activityAt = 0, captureWindow = null) {
     if (!actionId || !senderTab?.id || !senderTab.windowId) return;
     // The `pending` marker itself was written with the step; see action-log.js.
     claimedActionIds.add(actionId);
@@ -258,6 +292,7 @@ function createTabScreenshotManager({ t, queueAction, screencast, mediaStore, de
       windowId: senderTab.windowId,
       requestedAt: Date.now(),
       activityAt: Math.min(Number(activityAt) || 0, Date.now()),
+      captureWindow,
       stabilityAttempts: 0
     });
     ensurePump();
@@ -350,6 +385,60 @@ function createTabScreenshotManager({ t, queueAction, screencast, mediaStore, de
     await drainQueue();
   }
 
+  function frameMatches(job, frame) {
+    if (!frame) return false;
+    const window = job.captureWindow;
+    return !window || (frame.at >= window.afterAt && frame.at < (window.endAt ?? Infinity));
+  }
+
+  function bestCachedFrame(job) {
+    if (frameMatches(job, job.frameData)) return job.frameData;
+    const window = job.captureWindow;
+    const frame = window?.endAt === undefined
+      ? screencast.getLatestFrame(job.tabId)
+      : (screencast.getFrameBefore(job.tabId, window.endAt) || window.endFrame);
+    if (frameMatches(job, frame)) return frame;
+    return frameMatches(job, window?.endFrame) ? window.endFrame : null;
+  }
+
+  function missingFrame(job) {
+    if (job.captureWindow?.endAt !== undefined && !bestCachedFrame(job)) {
+      const error = new Error(t("captureReasonNextAction", [], "下一步开始前未获得操作后画面"));
+      error.captureReason = SCREENSHOT_ERROR_REASON.nextAction;
+      return error;
+    }
+    return new Error(t("errorNoCapturePage", [], "没有可用于截图的录制页面"));
+  }
+
+  async function captureFrame(job, lastChangeAt, interrupted) {
+    const cached = bestCachedFrame(job);
+    if (job.frameFrozen || finishing || job.captureWindow?.endAt !== undefined) return cached;
+    if (!job.manual && cached && (!lastChangeAt || cached.at >= lastChangeAt)) return cached;
+
+    // Static pages need one deliberate repaint. A closed action window cannot
+    // accept a repaint, since it would show the next action's state.
+    const afterAt = Date.now();
+    let timer;
+    try {
+      await Promise.race([
+        chrome.tabs.sendMessage(job.tabId, { action: MESSAGE.primeScreencastFrame }, { frameId: 0 }).catch(() => {}),
+        new Promise(resolve => { timer = setTimeout(resolve, PRIME_TIMEOUT_MS); }),
+        interrupted
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+    if (finishing || job.captureWindow?.endAt !== undefined) return bestCachedFrame(job);
+    try {
+      const frame = await Promise.race([screencast.getFrame(job.tabId, afterAt, FRAME_TIMEOUT_MS), interrupted]);
+      if (frameMatches(job, frame)) return frame;
+    } catch (error) {
+      // A cached frame in the action's window can still be used after a timeout.
+      if (!bestCachedFrame(job)) throw error;
+    }
+    return bestCachedFrame(job);
+  }
+
   async function drainQueue() {
     while (queue.length > 0) {
       const job = queue.shift();
@@ -360,6 +449,7 @@ function createTabScreenshotManager({ t, queueAction, screencast, mediaStore, de
       let frameMs = 0;
       let persistMs = 0;
       let lastChangeAt = 0;
+      const interrupted = job.captureWindow ? Promise.race([stopWait, job.captureWindow.closed]) : stopWait;
       broadcastState(busy, kind).catch(() => {});
       if (job.cancelled) {
         activeJob = null;
@@ -371,7 +461,7 @@ function createTabScreenshotManager({ t, queueAction, screencast, mediaStore, de
       // been waiting, and the user spent further time reaching for the stop
       // button, so the page has had its settle time. Asking for more only delays
       // the debugger detach.
-      if (!job.manual && !job.skipStability && !finishing) {
+      if (!job.manual && !job.skipStability && !finishing && job.captureWindow?.endAt === undefined) {
         try {
           const hasBacklog = queue.length > 0;
           const isNavigation = job.actionType === "navigate" || job.actionType === "newPage";
@@ -390,7 +480,7 @@ function createTabScreenshotManager({ t, queueAction, screencast, mediaStore, de
               options: { ...options, activityAt: job.activityAt }
             },
             { frameId: 0 }
-          ), stopWait]);
+          ), interrupted]);
           lastChangeAt = Number(stability?.lastChangeAt) || 0;
           if (
             !stability?.stable &&
@@ -410,13 +500,13 @@ function createTabScreenshotManager({ t, queueAction, screencast, mediaStore, de
       if (job.cancelled) continue;
 
       try {
-        if (!job.frameFrozen && !screencast.has(job.tabId)) {
-          throw new Error(t("errorNoCapturePage", [], "没有可用于截图的录制页面"));
+        if (!job.frameFrozen && !screencast.has(job.tabId) && !job.captureWindow?.endFrame) {
+          throw missingFrame(job);
         }
 
         // Pin a settled cached frame before waiting for a storage slot: another
         // tab's slow write must not make this step capture a later user action.
-        const cachedFrame = job.frameFrozen ? job.frameData : screencast.getLatestFrame(job.tabId);
+        const cachedFrame = bestCachedFrame(job);
         if (cachedFrame && !job.manual && (finishing || !lastChangeAt || cachedFrame.at >= lastChangeAt)) {
           job.frameData ||= cachedFrame;
         }
@@ -425,61 +515,15 @@ function createTabScreenshotManager({ t, queueAction, screencast, mediaStore, de
         const releaseCapture = await acquireCapture();
         slotMs = Date.now() - slotStartedAt;
         broadcastState(true, job.manual ? "manual" : "auto").catch(() => {});
-        let frame;
         try {
           const frameStartedAt = Date.now();
-          if (job.frameFrozen || finishing) {
-            // And never block while finishing. A screencast only pushes on paint,
-            // so a tab with no cached frame is backgrounded or was never painted
-            // and will not produce one just because we wait on it -- that wait
-            // would be spent holding the debugging infobar up, per pending step.
-            frame = job.frameFrozen ? job.frameData : job.frameData || cachedFrame || screencast.getLatestFrame(job.tabId);
-            if (!frame) throw new Error(t("errorNoCapturePage", [], "没有可用于截图的录制页面"));
-          } else {
-            let afterAt = lastChangeAt;
-            // A screencast only pushes on paint, so a settled page emits nothing
-            // and there may be no frame at all to read. Ask the page for one
-            // deliberate repaint instead of waiting out the timeout and losing the
-            // step's screenshot. Manual capture always primes a fresh frame because
-            // it means "what the page looks like now", not the latest cached paint.
-            const isFresh = candidate => candidate && (!lastChangeAt || candidate.at >= lastChangeAt);
-            const candidate = isFresh(cachedFrame) ? cachedFrame : screencast.getLatestFrame(job.tabId);
-            const needsFreshFrame = job.manual || !isFresh(candidate);
-            if (needsFreshFrame) {
-              afterAt = Date.now();
-              let timer;
-              try {
-                await Promise.race([
-                  chrome.tabs.sendMessage(
-                    job.tabId,
-                    { action: MESSAGE.primeScreencastFrame },
-                    { frameId: 0 }
-                  ).catch(() => {}),
-                  new Promise(resolve => { timer = setTimeout(resolve, PRIME_TIMEOUT_MS); }),
-                  stopWait
-                ]);
-              } finally {
-                clearTimeout(timer);
-              }
-            }
-
-            try {
-              frame = finishing
-                ? job.frameData || screencast.getLatestFrame(job.tabId)
-                : !needsFreshFrame && candidate
-                ? candidate
-                : await Promise.race([screencast.getFrame(job.tabId, afterAt, FRAME_TIMEOUT_MS), stopWait]);
-              if (frame === STOP_WAIT) frame = job.frameData || screencast.getLatestFrame(job.tabId);
-              if (!frame) throw new Error(t("errorNoCapturePage", [], "没有可用于截图的录制页面"));
-            } catch (error) {
-              frame = job.frameData || screencast.getLatestFrame(job.tabId);
-              if (!frame) throw error;
-            }
-          }
+          let frame = await captureFrame(job, lastChangeAt, interrupted);
+          if (!frameMatches(job, frame)) frame = bestCachedFrame(job);
+          if (!frame) throw missingFrame(job);
           job.frameData = frame;
           frameMs = Date.now() - frameStartedAt;
           const persistStartedAt = Date.now();
-          await persist(job, base64JpegToBlob(frame.data), job.manual ? "manual" : "automatic");
+          await persist(job, frame, job.manual ? "manual" : "automatic");
           persistMs = Date.now() - persistStartedAt;
         } finally {
           releaseCapture();
@@ -494,7 +538,7 @@ function createTabScreenshotManager({ t, queueAction, screencast, mediaStore, de
         // for another round trip, and the step is marked unavailable instead.
         // Manual jobs are never retried either: the user asked for the page as it
         // is now, and quietly capturing it a second later is not that.
-        if (!job.manual && !job.originClosed && !finishing && attempts < 2) {
+        if (!job.manual && !job.originClosed && !finishing && !error.captureReason && attempts < 2) {
           queue.push({ ...job, cancelled: false, captureAttempts: attempts + 1, skipStability: true });
         } else {
           // Manual jobs also persist their failure on the step, otherwise its card
@@ -507,7 +551,7 @@ function createTabScreenshotManager({ t, queueAction, screencast, mediaStore, de
             ? t("errorScreenshotPageClosed", [], "录制页面已关闭，未能截图")
             : error.message;
           await markUnavailable(job, {
-            reason: job.originClosed ? SCREENSHOT_ERROR_REASON.pageClosed : SCREENSHOT_ERROR_REASON.captureFailed,
+            reason: job.originClosed ? SCREENSHOT_ERROR_REASON.pageClosed : error.captureReason,
             message
           });
         }
@@ -533,13 +577,21 @@ function createTabScreenshotManager({ t, queueAction, screencast, mediaStore, de
    * that is what stops a re-capture in the workspace from blanking the screenshot
    * of the case those steps came from.
    */
-  async function persist(job, blob, source) {
-    const write = () => publish(job, blob, source);
-    const { screenshotKey, previous } = await (mediaStore.withWriteLock
+  async function persist(job, frame, source) {
+    const write = () => publish(job, frame, source);
+    const { screenshotKey, previous, stale } = await (mediaStore.withWriteLock
       ? mediaStore.withWriteLock(write)
       : write());
     if (!previous) {
       await deleteScreenshots([screenshotKey]);
+      if (stale) {
+        // The next action closed the window during the write. The replacement
+        // is already cached, so this also works after the debugger is detached.
+        const replacement = bestCachedFrame(job);
+        if (!replacement) throw missingFrame(job);
+        job.frameData = replacement;
+        return persist(job, replacement, source);
+      }
       return;
     }
     notifyStepsUpdated();
@@ -548,9 +600,9 @@ function createTabScreenshotManager({ t, queueAction, screencast, mediaStore, de
     }
   }
 
-  async function publish(job, blob, source) {
+  async function publish(job, frame, source) {
     const screenshotKey = nextScreenshotKey(job.actionId);
-    await mediaStore.putBlob(screenshotKey, blob);
+    await mediaStore.putBlob(screenshotKey, base64JpegToBlob(frame.data));
 
     // Only the patch is serialized. Reclaiming the replaced key needs the patch to
     // have landed, but it is a read of every step plus the saved-case media lists,
@@ -560,19 +612,20 @@ function createTabScreenshotManager({ t, queueAction, screencast, mediaStore, de
     //
     // Patches one action record. This used to rewrite the whole step list, which is
     // what made a recording session's writes grow quadratically.
-    const previous = await queueAction(() => actionStore.patchAction(
-      job.actionId,
-      {
+    let stale = false;
+    const previous = await queueAction(() => {
+      stale = !frameMatches(job, frame);
+      if (stale) return null;
+      return actionStore.patchAction(job.actionId, {
         screenshotKey,
         screenshotStatus: SCREENSHOT_STATUS.captured,
         screenshotCapturedAt: Date.now(),
         screenshotSource: source,
         screenshotCapturedTabId: job.tabId
-      },
-      { remove: CLEARED_BY_CAPTURE }
-    ));
+      }, { remove: CLEARED_BY_CAPTURE });
+    });
 
-    return { screenshotKey, previous };
+    return { screenshotKey, previous, stale };
   }
 
   /**
